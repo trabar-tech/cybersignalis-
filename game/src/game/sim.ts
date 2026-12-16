@@ -3,6 +3,8 @@
 // shared cleanly by engine.ts, ai.ts, and examine.ts (no circular imports).
 
 import {
+  LOOT_CATEGORY,
+  PROTECTED_LOOT_CATEGORIES,
   BARRICADE_MAX_HP,
   CYBERWARE,
   EJECT_CYCLE,
@@ -38,6 +40,7 @@ import {
 } from "./ship";
 import { inflictWound, woundMods } from "./person";
 import type {
+  LootKey,
   DecalKind,
   Door,
   Entity,
@@ -786,6 +789,53 @@ export function claimTask(g: Game, e: Entity, key: string, ttl = 30): boolean {
 /** Drop every claim this entity holds (replan, death, ejection). */
 export function clearClaims(g: Game, e: Entity): void {
   for (const k of Object.keys(g.claims)) if (g.claims[k].by === e.id) delete g.claims[k];
+}
+
+/** DS `wants(def)` (build-b 4907 / build-a 4754): a scavenger only takes supplies it is short on. */
+export function npcWants(e: Entity, key: LootKey): boolean {
+  const medic = e.role === "surgeon" || e.traits.includes("surgeon");
+  switch (key) {
+    case "bandages":
+      return e.inventory.bandages === 0 && (medic || e.hp < 80 || e.bleed > 5);
+    case "stims":
+    case "neuro":
+      return e.inventory[key] === 0 && medic;
+    case "scrap":
+      return e.inventory.scrap === 0 && (e.role === "engineer" || e.traits.includes("engineer"));
+    case "ties":
+      return e.inventory.ties === 0 && e.role === "security";
+    default:
+      return false;
+  }
+}
+
+/** DS `loot_container` (build-b 5406): take wanted supplies only; key/cyber/suit stay put. */
+export function takeContainerLoot(g: Game, e: Entity, prop: Prop) {
+  if (prop.kind === "weaponlocker") {
+    // DS: only security (or brave) sign out a sidearm — and only when unarmed.
+    if (!g.looted[prop.id] && e.weapon === "none" && (e.role === "security" || e.traits.includes("brave"))) {
+      e.weapon = "pistol";
+      e.ammo += Math.max(2, Math.round(4 / g.config.scarcity));
+      g.looted[prop.id] = true;
+      say(g, e.name, `[STATUS: Signed out a sidearm from ${prop.label}.]`, "status", "RADIO", e.id);
+    }
+    return;
+  }
+  const contents = g.loot[prop.id];
+  if (!contents) return;
+  const taken: string[] = [];
+  for (const k of Object.keys(contents) as LootKey[]) {
+    const n = contents[k] ?? 0;
+    if (n <= 0) continue;
+    const cat = LOOT_CATEGORY[k];
+    if (PROTECTED_LOOT_CATEGORIES.has(cat)) continue;
+    if (!npcWants(e, k)) continue;
+    e.inventory[k] += n;
+    contents[k] = 0;
+    taken.push(`${n}× ${k.toUpperCase()}`);
+  }
+  if (!Object.values(contents).some((n) => (n ?? 0) > 0)) g.looted[prop.id] = true;
+  if (taken.length) say(g, e.name, `[STATUS: Scavenged ${taken.join(", ")} from ${prop.label}.]`, "status", "RADIO", e.id);
 }
 
 export function registerHostile(g: Game, source: Entity, weight: number) {

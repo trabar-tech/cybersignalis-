@@ -2,6 +2,7 @@
 // Implements [[03_AI_GOAP_&_Reactions]]
 
 import { clamp, CYBERWARE, dist } from "./catalog";
+import type { LootKey, Prop } from "./types";
 import {
   AIRLOCK_PANEL_POS,
   AIRLOCK_STAND_POS,
@@ -24,6 +25,8 @@ import {
   getThreat,
   claimTask,
   clearClaims,
+  npcWants,
+  takeContainerLoot,
   hesitationRung,  moveEntity,
   nearestBed,
   nearestDoor,
@@ -579,6 +582,22 @@ export function decideCrew(g: Game, e: Entity) {
     }
   }
 
+  // Scavenge: restock from a nearby container (DS `loot_container` channel).
+  // Protected key/cyber/suit gear and weapon-lockers are off-limits (see takeContainerLoot).
+  if (!sees) {
+    const stash = scavengeCandidate(g, e);
+    if (stash && claimTask(g, e, `scav:${stash.id}`, 25)) {
+      e.state = "scavenge";
+      e.goal = { x: stash.x + 0.5, y: stash.y + 0.5 };
+      e.goalId = `loot:${stash.id}`;
+      if (e.quickChatCd <= 0 && g.rng.chance(0.4)) {
+        say(g, e.name, `[STATUS: Checking ${stash.label} for supplies.]`, "status", "LOCAL", e.id);
+        e.quickChatCd = 9;
+      }
+      return;
+    }
+  }
+
   // Acoustic reports become a time-bounded investigation goal. No live source
   // position is consulted after the sound has been heard.
   const activeSignal = e.heardSignals.find((s) => s.id === e.investigateSignalId);
@@ -895,6 +914,30 @@ export function actCrew(g: Game, e: Entity, dt: number) {
           g.stats.repairs++;
           pushSfx(g, "repair", e.pos, 0.7);
           e.goal = null;
+        }
+      }
+      break;
+    }
+    case "scavenge": {
+      const prop = PROPS.find((pp) => `loot:${pp.id}` === e.goalId);
+      const spot = prop ? { x: prop.x + 0.5, y: prop.y + 0.5 } : null;
+      if (!prop || !spot || g.looted[prop.id]) {
+        e.state = "patrol";
+        e.goal = null;
+        e.goalId = null;
+        e.workT = 0;
+        break;
+      }
+      const arrived = dist(e.pos, spot) < 1.7 || followGoal(g, e, dt, 1);
+      if (arrived) {
+        e.facing = Math.atan2(spot.y - e.pos.y, spot.x - e.pos.x);
+        e.workT += dt * workRate;
+        if (e.workT > 1.8) {
+          e.workT = 0;
+          takeContainerLoot(g, e, prop);
+          e.state = "patrol";
+          e.goal = null;
+          e.goalId = null;
         }
       }
       break;
@@ -1764,6 +1807,30 @@ export function findCoverTile(g: Game, e: Entity, threat: Entity): Vec | null {
 
 // ─── M2.7 dwell hysteresis: a fear/fight reaction is held for a beat before calming down ───
 const DWELL_STATES = new Set(["flee", "plead", "comply", "fight", "barricade", "hide", "rescue", "search"]);
+
+/** DS container want: nearest unclaimed locker/crate/weaponlocker with something this crew needs. */
+function scavengeCandidate(g: Game, e: Entity): Prop | undefined {
+  let best: Prop | undefined;
+  let bd = 11;
+  for (const pr of PROPS) {
+    if (pr.kind !== "locker" && pr.kind !== "crate" && pr.kind !== "weaponlocker") continue;
+    if (g.looted[pr.id]) continue;
+    if (pr.kind === "weaponlocker") {
+      // DS: only security (or brave) sign out a sidearm, and only when unarmed.
+      if (e.weapon !== "none" || !(e.role === "security" || e.traits.includes("brave"))) continue;
+    } else {
+      const contents = g.loot[pr.id] ?? {};
+      const wanted = (Object.keys(contents) as LootKey[]).some((k) => (contents[k] ?? 0) > 0 && npcWants(e, k));
+      if (!wanted) continue;
+    }
+    const d = dist(e.pos, { x: pr.x + 0.5, y: pr.y + 0.5 });
+    if (d < bd) {
+      bd = d;
+      best = pr;
+    }
+  }
+  return best;
+}
 
 export function decideCrewWithDwell(g: Game, e: Entity) {
   const prev = e.state;

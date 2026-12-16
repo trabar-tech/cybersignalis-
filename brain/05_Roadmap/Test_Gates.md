@@ -15,9 +15,9 @@ tags: [tests, gates, verification, hollow-vessel]
 |---|---|---|---|
 | 1 | Types | `npm run typecheck` (`tsc --noEmit`) | ✅ exit 0 |
 | 2 | AI regression | `npm run test:ai` | ✅ exit 0 — 24 `: PASS` + `AI & SYSTEMS REGRESSIONS: ALL PASS` |
-| 3 | Sim suites | `npm run test:sim` | ✅ exit 0 — **51 `: PASS`**, 8 suite banners, ends `P2.2 TASK CLAIMS BLACKBOARD SUITES PASSED` |
+| 3 | Sim suites | `npm run test:sim` | ✅ exit 0 — **55 `: PASS`**, 9 suite banners, ends `P2.3 NPC SCAVENGING SUITES PASSED` |
 | 4 | Determinism & snapshot | `npm run test:det` (`tsx scripts/determinism.test.ts`) | ✅ exit 0 — 8/8 PASS (`DETERMINISM & SNAPSHOT SUITES PASSED`) |
-| 5 | Build | `npm run build` | ✅ `dist/index.html` **902.43 kB** (gzip 441.21 kB), built in 1.61 s |
+| 5 | Build | `npm run build` | ✅ `dist/index.html` **905.25 kB** (gzip 442.22 kB), built in 1.75 s |
 | 6 | Single-file syntax | `node --check` ×4 | ✅ OK (dead-shift A/B, 3d-family hull-09/vesper) |
 
 ## Phase 0 — what was fixed
@@ -66,3 +66,5 @@ m2.9 `ai-regression.ts` had 2 tests m3.0 doesn't list: `CREW REST & BUNK RESERVA
 
 - `Game.claims` + `claimFree/claimTask/clearClaims` (sim.ts, build-b 4822–4825): TTL'd task reservations under `node:*` / `aid:*` / `door:*` / `scav:*` / `rogue:*`; released on death/ejection (`killEntity`) and on every `decideCrew` re-plan (DS-B 5083), re-registered at each adoption.
 - **simtest (51 PASS)** new cases (DS-B selftest 8559–8574 parity): CLAIMS BLACKBOARD PRIMITIVES · CLAIMS COOPERATIVE CONTAINMENT · CLAIMS NODE REPAIR EXCLUSIVITY · CLAIMS CASUALTY EXCLUSIVITY. Zero drift on the 47 prior simtest asserts and all 24 ai-regression asserts (stress run t=28.8s).
+
+**simtest (55 PASS)** new cases P2.3 (DS-B 8577–8583 + protected categories): SCAVENGE & PARTIAL LOOT · SCAVENGE EXCLUSIVITY · PROTECTED GEAR HOLDS · SECURITY SIDEARM SIGN-OUT. Stress run t=33.3s (behavior shifts allowed, outcome asserts hold).

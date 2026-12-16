@@ -45,6 +45,7 @@ export type AIState =
    | "search"
    | "investigate"
   | "harvest"
+  | "scavenge"
   | "morgue"
   | "arm"
   | "hold"
@@ -353,6 +354,9 @@ export interface Claim {
   ttl: number;
 }
 
+/** Supply categories a container can hold. `key`/`cyber`/`suit` are DS-protected. */
+export type LootKey = "bandages" | "ties" | "scrap" | "stims" | "neuro";
+
 export interface Room {
   id: RoomId;
   code: string;
@@ -548,6 +552,8 @@ export interface Game {
   barricades: Record<string, Barricade>;
   doors: Door[];
   claims: Record<string, Claim>;
+  /** Remaining container contents (locker/crate); NPC scavengers take only what they need. */
+  loot: Record<string, Partial<Record<LootKey, number>>>;
   log: LogEntry[];
   logSeq: number;
   barks: SpeechBark[];

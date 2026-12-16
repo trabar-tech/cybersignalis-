@@ -1,7 +1,9 @@
 // ─── HOLLOW VESSEL · shared constants, catalogues & pure helpers ─────────────
 
 import type {
+  LootKey,
   AIState,
+  Prop,
   CyberId,
   CyberSlot,
   EndingKind,
@@ -243,6 +245,26 @@ export const QUICK_CHAT: Record<RoleId, { label: string; text: string; tone: Ton
   ],
 };
 
+/** DS protected categories: `key`, `cyber`, `suit` never leave a container for NPC use. */
+export const PROTECTED_LOOT_CATEGORIES = new Set(["key", "cyber", "suit"]);
+
+export const LOOT_CATEGORY: Record<LootKey, string> = {
+  bandages: "meds",
+  stims: "meds",
+  neuro: "meds",
+  ties: "supply",
+  scrap: "supply",
+};
+
+/** Base container contents (player loot tables; scarcity divides at grant time). */
+export function lootTableFor(prop: Prop): Partial<Record<LootKey, number>> {
+  if (prop.id === "medlocker") return { bandages: 2, stims: 1, ties: 1, neuro: 1 };
+  if (prop.id === "toollocker") return { scrap: 3, ties: 1 };
+  if (prop.kind === "locker") return { bandages: 1, scrap: 2, stims: 1 };
+  if (prop.kind === "crate") return { scrap: 2, bandages: 1 };
+  return {};
+}
+
 export const STATE_LABEL: Record<AIState, string> = {
   idle: "IDLE",
   patrol: "PATROL",
@@ -262,6 +284,7 @@ export const STATE_LABEL: Record<AIState, string> = {
   search: "SEARCHING",
   investigate: "INVESTIGATING",
   harvest: "HARVESTING",
+  scavenge: "SCAVENGING",
   morgue: "STORING BODY",
   arm: "ARMING SHUTTLE",
   hold: "HOLDING BRIDGE",

@@ -8,6 +8,7 @@ import { clearSavedRun } from "./save";
 import { TILE_H, TILE_W, WALL_H } from "./camera";
 import { PART_LABEL, makeBio, makeLook, tickWounds } from "./person";
 import {
+  lootTableFor,
   ALL_CYBER_IDS,
   ALL_ENDINGS,
   BARRICADE_MAX_HP,
@@ -103,6 +104,7 @@ import {
   viewRange,
 } from "./sim";
 import type {
+  LootKey,
   CyberId,
   Door,
   Ending,
@@ -289,6 +291,9 @@ export function createGame(opts: GameOptions): Game {
     barricades: {},
     doors: DOORS.map((d) => ({ ...d })),
     claims: {},
+    loot: Object.fromEntries(
+      PROPS.filter((pr) => pr.kind === "locker" || pr.kind === "crate").map((pr) => [pr.id, { ...lootTableFor(pr) }])
+    ),
     log: [],
     logSeq: 1,
     barks: [],
@@ -1309,17 +1314,25 @@ export function interactProp(g: Game, p: Entity, prop: Prop): "channel" | "done"
   const scarce = g.config.scarcity;
   const isEng = p.role === "engineer" || p.traits.includes("engineer");
 
-  const loot = (items: Partial<Record<keyof Entity["inventory"], number>>, label: string) => {
-    if (g.looted[key]) {
+  const loot = (label: string) => {
+    const contents = g.loot[key];
+    if (g.looted[key] || !contents) {
       toast(g, "CONTAINER EMPTY");
       return;
     }
     g.looted[key] = true;
     const parts: string[] = [];
-    for (const k of Object.keys(items) as (keyof Entity["inventory"])[]) {
-      const n = Math.max(1, Math.round((items[k] ?? 0) / scarce));
+    for (const k of Object.keys(contents) as LootKey[]) {
+      const base = contents[k] ?? 0;
+      if (base <= 0) continue;
+      const n = Math.max(1, Math.round(base / scarce));
       p.inventory[k] += n;
       parts.push(`${n}× ${k.toUpperCase()}`);
+      contents[k] = 0;
+    }
+    if (!parts.length) {
+      toast(g, "CONTAINER EMPTY");
+      return;
     }
     pushSfx(g, "ui");
     toast(g, `LOOTED: ${parts.join(" · ")}`);
@@ -1361,9 +1374,9 @@ export function interactProp(g: Game, p: Entity, prop: Prop): "channel" | "done"
       }
       break;
     case "locker":
-      if (prop.id === "medlocker") loot({ bandages: 2, stims: 1, ties: 1, neuro: 1 }, "MED LOCKER");
-      else if (prop.id === "toollocker") loot({ scrap: 3, ties: 1 }, "TOOL LOCKER");
-      else loot({ bandages: 1, scrap: 2, stims: 1 }, "CREW LOCKER");
+      if (prop.id === "medlocker") loot("MED LOCKER");
+      else if (prop.id === "toollocker") loot("TOOL LOCKER");
+      else loot("CREW LOCKER");
       break;
     case "weaponlocker":
       if (p.faction === "threat") {
@@ -1386,7 +1399,7 @@ export function interactProp(g: Game, p: Entity, prop: Prop): "channel" | "done"
       }
       break;
     case "crate":
-      loot({ scrap: 2, bandages: 1 }, prop.label);
+      loot(prop.label);
       break;
     case "bed":
     case "bunk":

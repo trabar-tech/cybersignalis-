@@ -1266,3 +1266,162 @@ import { claimFree, claimTask, clearClaims } from "../src/game/sim";
   console.log("CLAIMS CASUALTY EXCLUSIVITY: PASS");
 }
 console.log("P2.2 TASK CLAIMS BLACKBOARD SUITES PASSED.");
+
+// ─── P2.3 NPC scavenging (DS-B loot_container 5406 / adoption 8577) ─────────
+{
+  // Scavenge & partial loot: a needy surgeon restocks from MED LOCKER, takes
+  // only what they want, leaves the rest for the player (DS-B 8577 parity).
+  const g = createGame({ ...baseOpts("quartermaster"), npcCount: 3 });
+  const p = getPlayer(g)!;
+  const t = getThreat(g)!;
+  t.pos = { x: 27.5, y: 19.5 }; // airlock corner: no line of sight, no combat
+  p.pos = { x: 5.5, y: 4.5 };
+  const crew = g.entities.filter((e) => e.faction === "crew" && e.id !== p.id);
+  const sc = crew.find((c) => c.role === "surgeon")!;
+  sc.pos = { x: 22.2, y: 5.2 }; // beside MED LOCKER (21,5)
+  sc.hp = 60;
+  sc.inventory.bandages = 0;
+  sc.inventory.stims = 0;
+  sc.inventory.neuro = 0;
+  sc.inventory.ties = 0;
+  for (const id of ["toollocker", "locker-q", "crate-1", "crate-2", "crate-3", "rations"]) g.looted[id] = true;
+  for (const c of crew) {
+    if (c === sc) continue;
+    c.pos = { x: 5.5, y: 13.5 };
+    c.role = "quartermaster";
+    c.traits = [];
+    c.hp = 100;
+    c.inventory.bandages = 2;
+    c.inventory.stims = 2;
+    c.inventory.neuro = 2;
+    c.inventory.scrap = 2;
+    c.inventory.ties = 2;
+  }
+  let sawClaim = false;
+  let adopted = false;
+  for (let i = 0; i < 150; i++) {
+    stepGame(g, 1 / 30);
+    if (g.claims["scav:medlocker"]) sawClaim = true;
+    if (sc.state === "scavenge") adopted = true;
+  }
+  assert(adopted, "Scavenge state never adopted");
+  assert(sawClaim, "Container claim missing");
+  assert(sc.inventory.bandages >= 2 && sc.inventory.stims >= 1 && sc.inventory.neuro >= 1, "Scavenger must restock wanted supplies");
+  assert(sc.inventory.ties === 0, "Scavenger must not hoard unneeded ties");
+  assert((g.loot["medlocker"]!.ties ?? 0) >= 1, "Unwanted supplies must stay for the player");
+  console.log("SCAVENGE & PARTIAL LOOT: PASS");
+}
+
+{
+  // Exclusivity: three needy crew, one container — never two scavengers at once.
+  const g = createGame({ ...baseOpts("quartermaster"), npcCount: 3 });
+  const p = getPlayer(g)!;
+  const t = getThreat(g)!;
+  t.pos = { x: 27.5, y: 19.5 };
+  p.pos = { x: 5.5, y: 4.5 };
+  const crew = g.entities.filter((e) => e.faction === "crew" && e.id !== p.id);
+  for (const [i, c] of crew.entries()) {
+    c.pos = { x: 22.2 + (i - 1) * 0.6, y: 5.6 };
+    c.role = "surgeon";
+    c.traits = [];
+    c.hp = 60;
+    c.inventory.bandages = 0;
+    c.inventory.stims = 0;
+    c.inventory.neuro = 0;
+    c.inventory.scrap = 2;
+    c.inventory.ties = 2;
+  }
+  for (const id of ["toollocker", "locker-q", "crate-1", "crate-2", "crate-3", "rations"]) g.looted[id] = true;
+  let maxScav = 0;
+  let sawOne = false;
+  for (let i = 0; i < 160; i++) {
+    stepGame(g, 1 / 30);
+    const n = crew.filter((c) => c.state === "scavenge").length;
+    if (n > maxScav) maxScav = n;
+    if (n > 0) sawOne = true;
+  }
+  assert(sawOne, "No crew ever scavenged");
+  assert(maxScav <= 1, `Container exclusivity broken (${maxScav} scavengers)`);
+  console.log("SCAVENGE EXCLUSIVITY: PASS");
+}
+
+{
+  // Protected gear: non-security never takes the sidearm; morgue cyber untouched.
+  const g = createGame({ ...baseOpts("quartermaster"), npcCount: 3 });
+  const p = getPlayer(g)!;
+  const t = getThreat(g)!;
+  t.pos = { x: 27.5, y: 19.5 };
+  p.pos = { x: 5.5, y: 4.5 };
+  const crew = g.entities.filter((e) => e.faction === "crew" && e.id !== p.id);
+  const qm = crew[0];
+  qm.pos = { x: 11.4, y: 9.5 }; // beside WEAPON LOCKER (10,9)
+  qm.role = "quartermaster";
+  qm.traits = [];
+  qm.weapon = "none";
+  qm.hp = 60; // wants bandages — but every supply container is looted
+  qm.inventory.bandages = 0;
+  for (const id of ["medlocker", "toollocker", "locker-q", "crate-1", "crate-2", "crate-3", "rations"]) g.looted[id] = true;
+  g.morgueStorage.push("dermal_weave");
+  const stored = g.morgueStorage.slice();
+  for (const c of crew.slice(1)) {
+    c.pos = { x: 5.5, y: 13.5 };
+    c.role = "quartermaster";
+    c.traits = [];
+    c.hp = 100;
+    c.inventory.bandages = 2;
+    c.inventory.ties = 2;
+    c.inventory.scrap = 2;
+    c.inventory.stims = 2;
+    c.inventory.neuro = 2;
+  }
+  let sawScav = false;
+  for (let i = 0; i < 60; i++) {
+    stepGame(g, 1 / 30);
+    if (qm.state === "scavenge") sawScav = true;
+  }
+  assert(qm.weapon === "none", "Non-security crew signed out a sidearm");
+  assert(!g.looted["weapons"], "Weapon locker must stay closed to non-security");
+  assert(g.morgueStorage.join() === stored.join(), "Protected cyber must never be scavenged");
+  assert(!sawScav || qm.weapon === "none", "Scavenge channel must not grant protected gear");
+  console.log("PROTECTED GEAR HOLDS: PASS");
+}
+
+{
+  // Positive control: unarmed security signs out the sidearm (DS 5419–5431).
+  const g = createGame({ ...baseOpts("quartermaster"), npcCount: 3 });
+  const p = getPlayer(g)!;
+  const t = getThreat(g)!;
+  t.pos = { x: 27.5, y: 19.5 };
+  p.pos = { x: 5.5, y: 4.5 };
+  const crew = g.entities.filter((e) => e.faction === "crew" && e.id !== p.id);
+  const sec = crew[0];
+  sec.pos = { x: 11.4, y: 9.5 };
+  sec.role = "security";
+  sec.traits = [];
+  sec.weapon = "none";
+  sec.ammo = 0;
+  sec.hp = 100;
+  sec.inventory.bandages = 2;
+  sec.inventory.ties = 2;
+  sec.inventory.scrap = 2;
+  sec.inventory.stims = 2;
+  sec.inventory.neuro = 2;
+  for (const id of ["medlocker", "toollocker", "locker-q", "crate-1", "crate-2", "crate-3", "rations"]) g.looted[id] = true;
+  for (const c of crew.slice(1)) {
+    c.pos = { x: 5.5, y: 13.5 };
+    c.role = "quartermaster";
+    c.traits = [];
+    c.hp = 100;
+    c.inventory.bandages = 2;
+    c.inventory.ties = 2;
+    c.inventory.scrap = 2;
+    c.inventory.stims = 2;
+    c.inventory.neuro = 2;
+  }
+  for (let i = 0; i < 90; i++) stepGame(g, 1 / 30);
+  assert(sec.weapon === "pistol", "Security did not sign out the sidearm");
+  assert(sec.ammo >= 2, "Sidearm must come with ammo");
+  assert(g.looted["weapons"], "Weapon locker must be marked looted");
+  console.log("SECURITY SIDEARM SIGN-OUT: PASS");
+}
+console.log("P2.3 NPC SCAVENGING SUITES PASSED.");

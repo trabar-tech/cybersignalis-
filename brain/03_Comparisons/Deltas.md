@@ -22,7 +22,7 @@ tags: [deltas, gaps, ports]
 | A7 | Watch-mate grief/bonds (`mates`, `grief/vengeful/broken/morale`) **or** `friendId/affinity/griefFloor`+`triggerGrief` | a:1576+; b:2795 | `social.ts` + `types.ts` | Pick one model → [[Open_Questions]] Q4 |
 | A8 | `chooseGift`/`giveItem` hand-off | b:4257,4272 | `engine.ts` action + `ai.ts` receiver | — |
 | A9 | Claims blackboard | a:4690,4701; b:4823,4825 | `ai.ts` + `Game` state | — |
-| A10 | NPC scavenging | a:4754 | `ai.ts` goal | — |
+| A10 | NPC scavenging | a:4754; b:4907–4912, 5406–5435, 8577–8583 | `ai.ts` goal | ✓ P2.3 merged (c=217a6dc) — `Game.loot` remainder model; protected key/cyber/suit; weapon SEC/brave; `scav:<id>` ttl 25 |
 | A11 | Crew coordinated ejection (state machine **or** `eject_rogue` goal) | a:4963 `beginCrewContainment`; b:4952 | `ai.ts` | HV has a crew Contain branch already (`ai.ts:447` → `state="eject"`) — check parity → Q2 |
 | A12 | Rogue stalk state | a:5439 `e.stalking`; b:5535 `stalkT` | `ai.ts` threat branch | — |
 | A13 | `vaultOver`, `overclockNode`, `stashBody` | b:3514,3533,3546 | `engine.ts` actions | `overclockNode` needs cyberware (HV has it) |
