@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+.vite/
+raw/hollow-vessel/*/node_modules/
+raw/hollow-vessel/*/dist/
