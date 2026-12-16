@@ -19,7 +19,6 @@ import { accuracyOf, canSee, getPlayer, viewFov, viewRange } from "./sim";
 import {
   AIRLOCK_DOOR,
   AIRLOCK_TILES,
-  DOORS,
   PROPS,
   ROOMS,
   SHIP_LIGHTS,
@@ -288,13 +287,13 @@ export function renderGame(
     const range = viewRange(p);
     for (let i = 0; i <= CONE_RAYS; i++) {
       const a = p.facing - half + (i / CONE_RAYS) * half * 2;
-      const d = castRay(g.map, p.pos, a, range, g.barricades);
+      const d = castRay(g.map, p.pos, a, range, g.barricades, 0.14, g.doors);
       CONE_PTS[i + 1].x = p.pos.x + Math.cos(a) * d;
       CONE_PTS[i + 1].y = p.pos.y + Math.sin(a) * d;
     }
     for (let i = 0; i <= PERIPH_RAYS; i++) {
       const a = (i / PERIPH_RAYS) * Math.PI * 2;
-      const d = castRay(g.map, p.pos, a, PERIPHERAL_RANGE, g.barricades, 0.16);
+      const d = castRay(g.map, p.pos, a, PERIPHERAL_RANGE, g.barricades, 0.16, g.doors);
       PERIPH_PTS[i].x = p.pos.x + Math.cos(a) * d;
       PERIPH_PTS[i].y = p.pos.y + Math.sin(a) * d;
     }
@@ -450,7 +449,7 @@ export function renderGame(
   }
 
   // Hatch frames & sealed airlock door
-  for (const d of DOORS) {
+  for (const d of g.doors) {
     const c = W(d.x + 0.5, d.y + 0.5);
     if (!inView(c.x, c.y)) continue;
     items.push({
@@ -509,7 +508,7 @@ export function renderGame(
     const visible = p ? e.id === p.id || canSee(g, p, e, true) : true;
     if (!visible) continue;
     items.push({
-      d: e.pos.x + e.pos.y + (e.dead || e.downed ? 0.38 : 0.6),
+      d: e.pos.x + e.pos.y + (e.dead || e.downed || e.prone || e.downT > 0 ? 0.38 : 0.6),
       draw: () => drawEntityModel(ctx, e, c.x, c.y, g, e.id === hoverId),
     });
   }
@@ -765,7 +764,7 @@ export function renderGame(
         label = pr.label;
       }
     } else if (g.hoverTarget.kind === "door") {
-      const d = DOORS.find((x) => x.id === g.hoverTarget?.id);
+      const d = g.doors.find((x) => x.id === g.hoverTarget?.id);
       if (d) {
         const c = S(d.x + 0.5, d.y + 0.5);
         hx = c.x;

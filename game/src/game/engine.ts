@@ -43,6 +43,7 @@ import {
   SHIP_MAP,
   THREAT_SPAWN,
   barricadeKey,
+  doorOccupied,
   isBlocked,
   isCircleBlocked,
   isInAirlock,
@@ -54,6 +55,7 @@ import {
   accuracyOf,
   addDecal,
   applyDamage,
+  updateDoors,
   canSee,
   canSeePoint,
   canSprint,
@@ -253,6 +255,15 @@ function makeEntity(
     bio: makeBio(partial.role, partial.name),
     wounds: [],
     tuckedT: 0,
+    prone: false,
+    walkMode: false,
+    stunT: 0,
+    downT: 0,
+    tackleT: 0,
+    tackleCd: 0,
+    tackleTargetId: null,
+    thruDoorId: null,
+    thruDoorT: 0,
     ...partial,
     pos: { ...partial.pos },
   };
@@ -276,6 +287,7 @@ export function createGame(opts: GameOptions): Game {
     playerId: "",
     map: SHIP_MAP,
     barricades: {},
+    doors: DOORS.map((d) => ({ ...d })),
     log: [],
     logSeq: 1,
     barks: [],
@@ -297,6 +309,8 @@ export function createGame(opts: GameOptions): Game {
       downed: 0,
       barricadesBuilt: 0,
       barricadesBreached: 0,
+      slams: 0,
+      tackles: 0,
       implantsInstalled: 0,
     },
     input: {
@@ -583,6 +597,195 @@ export function doSwapWeapon(g: Game) {
   p.focus = 0;
   pushSfx(g, "ui");
   toast(g, `EQUIPPED ${p.weapon.toUpperCase()}`);
+}
+
+// ─── P2.1 tactical verbs (DS: swap / stow / posture / tackle / door slam) ────
+
+/** DS `quickSwap`: 0.45s channel cycling to the next weapon (HV: the other slot). */
+export function doQuickSwap(g: Game) {
+  const p = getPlayer(g);
+  if (!p || p.dead || p.downed || p.unconscious || p.restrained || p.grabbedBy) return;
+  if (p.downT > 0 || p.stunT > 0 || p.workT > 0) return;
+  if (p.secondaryWeapon === "none") {
+    toast(g, "NO SECONDARY WEAPON");
+    return;
+  }
+  p.workMax = 0.45;
+  p.workT = p.workMax;
+  p.workKind = "swap";
+  p.workTarget = p.secondaryWeapon;
+  p.workLabel = `SWAPPING TO ${p.secondaryWeapon.toUpperCase()}`;
+}
+
+/** DS `stowWeapon`: 0.35s channel lowering the equipped weapon to the empty slot. */
+export function doStowWeapon(g: Game) {
+  const p = getPlayer(g);
+  if (!p || p.dead || p.downed || p.unconscious || p.restrained || p.grabbedBy) return;
+  if (p.downT > 0 || p.stunT > 0 || p.workT > 0) return;
+  if (p.weapon === "none") return;
+  if (p.secondaryWeapon !== "none") {
+    toast(g, "HOLSTER FULL — SWAP INSTEAD");
+    return;
+  }
+  p.workMax = 0.35;
+  p.workT = p.workMax;
+  p.workKind = "stow";
+  p.workTarget = p.weapon;
+  p.workLabel = `STOWING ${p.weapon.toUpperCase()}`;
+}
+
+/** DS `toggleProne`: drop to the deck (crawl) or stand back up. */
+export function doToggleProne(g: Game) {
+  const p = getPlayer(g);
+  if (!p || p.dead || p.downed || p.unconscious || p.restrained || p.grabbedBy) return;
+  if (p.downT > 0 || p.stunT > 0 || p.workT > 0) return;
+  if (isHolding(g, p) || isDragging(g, p)) {
+    toast(g, "CANNOT CHANGE POSTURE WHILE OCCUPIED");
+    return;
+  }
+  p.prone = !p.prone;
+  p.focus = 0;
+  p.stamina = clamp(p.stamina - 6, 0, 100);
+  pushSfx(g, "step", p.pos, 0.5);
+  toast(g, p.prone ? "PRONE — CRAWL WITH WASD · [Z] STAND" : "ON YOUR FEET");
+}
+
+/** DS `toggleWalk`: quiet walk — slower, much harder to hear. */
+export function doToggleWalk(g: Game) {
+  const p = getPlayer(g);
+  if (!p || p.dead || p.downed || p.unconscious || p.restrained || p.grabbedBy) return;
+  if (p.downT > 0 || p.stunT > 0 || p.workT > 0) return;
+  p.walkMode = !p.walkMode;
+  pushSfx(g, "ui");
+  toast(g, p.walkMode ? "QUIET WALK — FOOTSTEPS REDUCED" : "NORMAL MOVEMENT RESTORED");
+}
+
+/** DS `tryTackle`: needs a running start; lands stun + knockdown on weakened targets. */
+export function doTackle(g: Game): boolean {
+  if (g.paused || g.ending) return false;
+  const p = getPlayer(g);
+  if (!p || p.dead || p.downed || p.unconscious || p.restrained || p.grabbedBy) return false;
+  if (p.downT > 0 || p.stunT > 0 || p.prone || p.workT > 0) return false;
+  if (isHolding(g, p) || isDragging(g, p)) return false;
+  if (!(g.input.sprint && canSprint(g, p))) {
+    toast(g, "NEED A RUNNING START");
+    return false;
+  }
+  if (p.tackleCd > 0 || p.stamina < 25) return false;
+  const target = nearestEntity(
+    g,
+    p,
+    2.55,
+    (e) =>
+      !e.dead &&
+      !e.downed &&
+      e.faction !== p.faction &&
+      Math.abs(angleDiff(p.facing, Math.atan2(e.pos.y - p.pos.y, e.pos.x - p.pos.x))) < 1.05
+  );
+  if (!target) {
+    toast(g, "NO TARGET");
+    return false;
+  }
+  p.stamina = clamp(p.stamina - 25, 0, 100);
+  p.tackleCd = 2.4;
+  p.tackleT = 0.42;
+  p.tackleTargetId = target.id;
+  p.facing = Math.atan2(target.pos.y - p.pos.y, target.pos.x - p.pos.x);
+  emitSound(g, p.pos, p, 6.5, "TACKLE", "rgba(214,164,74,0.55)");
+  pushSfx(g, "tackle", p.pos, 0.7);
+  toast(g, "TACKLE!");
+  return true;
+}
+
+/** DS `slamDoor`: kick the hatch shut — hurts whoever is caught in the threshold. */
+export function doSlamDoor(g: Game): boolean {
+  if (g.paused || g.ending) return false;
+  const p = getPlayer(g);
+  if (!p || p.dead || p.downed || p.unconscious || p.restrained || p.grabbedBy) return false;
+  if (p.downT > 0 || p.stunT > 0 || p.workT > 0) return false;
+  const door = nearestDoor(g, p, 2);
+  if (!door) return false;
+  if (g.airlockSealed && door.id === "D-AIRLOCK") {
+    toast(g, "HATCH MAG-SEALED DURING CYCLE");
+    return false;
+  }
+  if (!door.open || door.hp <= 0) return false;
+  if (g.barricades[barricadeKey(door.x, door.y)]) {
+    toast(g, "HATCH BARRICADED");
+    return false;
+  }
+  if (p.stamina < 10) return false;
+  p.stamina = clamp(p.stamina - 10, 0, 100);
+  door.open = false;
+  door.closeT = 0;
+  door.hp = Math.max(1, door.hp - 6);
+  g.stats.slams++;
+  const center = { x: door.x + 0.5, y: door.y + 0.5 };
+  emitSound(g, center, p, 9, "DOOR SLAM", "rgba(214,164,74,0.55)");
+  for (const o of g.entities) {
+    if (o.id === p.id || o.ejected || o.dead) continue;
+    const od = Math.hypot(o.pos.x - center.x, o.pos.y - center.y);
+    if (od > 0.85) continue;
+    const ang = Math.atan2(o.pos.y - center.y, o.pos.x - center.x);
+    applyDamage(g, o, 8, "door slam", p.id);
+    if (!o.dead) {
+      o.stunT = Math.max(o.stunT, 1.1);
+      o.vel.x += Math.cos(ang) * 2.6;
+      o.vel.y += Math.sin(ang) * 2.6;
+      o.attackCd = Math.max(o.attackCd, 0.7);
+    }
+  }
+  g.cameraShake = Math.max(g.cameraShake, 0.5);
+  pushSfx(g, "slam", center, 0.9);
+  toast(g, `SLAMMED ${door.label}`);
+  return true;
+}
+
+/** Gentle manual open/close (DS `toggleDoor`). */
+export function doToggleDoor(g: Game): boolean {
+  if (g.paused || g.ending) return false;
+  const p = getPlayer(g);
+  if (!p || p.dead || p.downed || p.unconscious || p.restrained || p.grabbedBy) return false;
+  if (p.downT > 0 || p.stunT > 0 || p.workT > 0) return false;
+  const door = nearestDoor(g, p, 2);
+  if (!door) return false;
+  if (g.airlockSealed && door.id === "D-AIRLOCK") {
+    toast(g, "HATCH MAG-SEALED DURING CYCLE");
+    return false;
+  }
+  if (door.hp <= 0) {
+    toast(g, "HATCH BREACHED");
+    return false;
+  }
+  const center = { x: door.x + 0.5, y: door.y + 0.5 };
+  if (door.open) {
+    if (doorOccupied(g, door)) {
+      toast(g, "THRESHOLD BLOCKED");
+      return false;
+    }
+    door.open = false;
+    door.closeT = 0;
+    toast(g, `CLOSED ${door.label}`);
+  } else {
+    door.open = true;
+    door.closeT = 0;
+    toast(g, `OPENED ${door.label}`);
+  }
+  pushSfx(g, "door", center, 0.7);
+  return true;
+}
+
+/** O-key door verb: SLAM while sprinting at an open hatch, otherwise open/close. */
+export function doDoorAction(g: Game) {
+  const p = getPlayer(g);
+  if (!p) return;
+  const door = nearestDoor(g, p, 2);
+  if (!door) return;
+  if (door.open && g.input.sprint && canSprint(g, p)) {
+    doSlamDoor(g);
+    return;
+  }
+  doToggleDoor(g);
 }
 
 function misfire(g: Game, p: Entity) {
@@ -1055,7 +1258,7 @@ export function doInteract(g: Game) {
     interactProp(g, p, prop);
     return;
   }
-  const door = nearestDoor(p, 1.95);
+  const door = nearestDoor(g, p, 1.95);
   if (door) {
     toggleDoorBarricade(g, p, door);
   }
@@ -1298,7 +1501,7 @@ export function doQuickChat(g: Game, index: number) {
     for (const c of g.entities) {
       if (c.faction !== "crew" || c.id === p.id || c.dead || c.downed) continue;
       if (!radioReach(g, p.pos, c.pos)) continue;
-      if (dist(c.pos, p.pos) < 14 && c.inventory.scrap > 0 && nearestDoor(c, 3.0)) {
+      if (dist(c.pos, p.pos) < 14 && c.inventory.scrap > 0 && nearestDoor(g, c, 3.0)) {
         c.state = "barricade";
       }
     }
@@ -1498,6 +1701,21 @@ function completePlayerChannel(g: Game, p: Entity) {
     if (pr && pr.kind === "relay") {
       sabotageRelay(g, p, 45);
     }
+  } else if (kind === "swap") {
+    const cur = p.weapon;
+    p.weapon = p.secondaryWeapon;
+    p.secondaryWeapon = cur;
+    p.focus = 0;
+    pushSfx(g, "ui");
+    toast(g, `EQUIPPED ${p.weapon.toUpperCase()}`);
+  } else if (kind === "stow") {
+    if (p.weapon !== "none" && p.secondaryWeapon === "none") {
+      p.secondaryWeapon = p.weapon;
+      p.weapon = "none";
+    }
+    p.focus = 0;
+    pushSfx(g, "ui");
+    toast(g, "WEAPON STOWED");
   }
 }
 
@@ -1525,11 +1743,24 @@ function updatePlayer(g: Game, dt: number) {
   p.quickChatCd = Math.max(0, p.quickChatCd - dt);
   p.muzzleT = Math.max(0, p.muzzleT - dt);
   p.hitFlashT = Math.max(0, p.hitFlashT - dt);
+  p.stunT = Math.max(0, p.stunT - dt);
+  p.tackleCd = Math.max(0, p.tackleCd - dt);
+  if (p.downT > 0) {
+    p.downT = Math.max(0, p.downT - dt);
+    if (p.downT === 0) {
+      p.prone = false;
+      p.stress = clamp(p.stress + 22, 0, 100);
+    }
+  }
   if (p.dead) {
     p.state = "dead";
     return;
   }
   if (p.downed) {
+    p.state = "downed";
+    return;
+  }
+  if (p.downT > 0) {
     p.state = "downed";
     return;
   }
@@ -1564,7 +1795,7 @@ function updatePlayer(g: Game, dt: number) {
     }
   }
 
-  if (moving && !p.grabbedBy && !p.draggedBy && !p.restrained && !p.unconscious && p.workT <= 0) {
+  if (moving && !p.grabbedBy && !p.draggedBy && !p.restrained && !p.unconscious && p.workT <= 0 && p.stunT <= 0) {
     let dx = 0;
     let dy = 0;
     if (g.cameraMode === "fp") {
@@ -1644,6 +1875,36 @@ function updateEntity(g: Game, e: Entity, dt: number) {
   e.hitFlashT = Math.max(0, e.hitFlashT - dt);
   e.retreatCd = Math.max(0, e.retreatCd - dt);
   e.quickChatCd = Math.max(0, e.quickChatCd - dt);
+  e.stunT = Math.max(0, e.stunT - dt);
+  e.tackleCd = Math.max(0, e.tackleCd - dt);
+  if (e.downT > 0) {
+    e.downT = Math.max(0, e.downT - dt);
+    if (e.downT === 0) {
+      e.prone = false;
+      if (e.faction !== "threat") e.stress = clamp(e.stress + 22, 0, 100);
+    }
+  }
+  if (e.thruDoorId) {
+    e.thruDoorT -= dt;
+    const hd = g.doors.find((x) => x.id === e.thruDoorId);
+    if (!hd || hd.id === "D-AIRLOCK" || e.thruDoorT <= 0) {
+      e.thruDoorId = null;
+    } else {
+      const center = { x: hd.x + 0.5, y: hd.y + 0.5 };
+      if (
+        hd.open &&
+        hd.hp > 0 &&
+        !g.barricades[barricadeKey(hd.x, hd.y)] &&
+        !doorOccupied(g, hd) &&
+        dist(e.pos, center) > 1.3
+      ) {
+        hd.open = false;
+        hd.closeT = 0;
+        emitSound(g, center, e, 7, "DOOR SLAM", "rgba(214,164,74,0.55)");
+        e.thruDoorId = null;
+      }
+    }
+  }
   e.heardSignals = e.heardSignals.filter((signal) => g.time - signal.t < 12);
   if (
     e.investigateSignalId !== null &&
@@ -1664,6 +1925,10 @@ function updateEntity(g: Game, e: Entity, dt: number) {
   }
   if (e.downed) {
     e.state = "downed";
+    return;
+  }
+  if (e.downT > 0 || e.stunT > 0) {
+    if (e.downT > 0) e.state = "downed";
     return;
   }
   if (e.faction === "threat") {
@@ -1693,6 +1958,62 @@ function updateEntity(g: Game, e: Entity, dt: number) {
   }
 }
 
+/** DS `updateCombat` tackle phase: 6.4-tile/s lunge resolving stun, damage & knockdown. */
+function updateTackles(g: Game, dt: number) {
+  for (const e of g.entities) {
+    if (e.tackleT <= 0) continue;
+    e.tackleT -= dt;
+    const t = e.tackleTargetId ? g.entities.find((x) => x.id === e.tackleTargetId) : undefined;
+    if (!t || t.dead || t.ejected || t.downed || t.grabbedBy || t.id === e.id) {
+      e.tackleT = 0;
+      continue;
+    }
+    const d = dist(e.pos, t.pos);
+    if (d <= 0.95) {
+      e.tackleT = 0;
+      g.stats.tackles++;
+      const ang = Math.atan2(t.pos.y - e.pos.y, t.pos.x - e.pos.x);
+      applyDamage(g, t, e.faction === "threat" ? 18 : 13, "tackle", e.id);
+      if (!t.dead) {
+        t.stunT = Math.max(t.stunT, e.faction === "threat" ? 1.5 : 1.1);
+        t.vel.x += Math.cos(ang) * 3.4;
+        t.vel.y += Math.sin(ang) * 3.4;
+        t.attackCd = Math.max(t.attackCd, 0.8);
+        if (t.faction !== "threat" && t.stamina < 35 && !t.downed) {
+          t.downT = 32;
+          t.hp = Math.max(t.hp, 15);
+          t.prone = true;
+        }
+      }
+      emitSound(g, e.pos, e, 6.5, "TACKLE", "rgba(214,164,74,0.55)");
+      pushSfx(g, "tackle", e.pos, 0.9);
+      floatText(g, t.pos, "TACKLED", "#e8c98a");
+      g.cameraShake = Math.max(g.cameraShake, 0.4);
+    } else {
+      const ox = e.pos.x;
+      const oy = e.pos.y;
+      const dx = (t.pos.x - e.pos.x) / d;
+      const dy = (t.pos.y - e.pos.y) / d;
+      const speed = 6.4 * dt;
+      const nx = e.pos.x + dx * speed;
+      const ny = e.pos.y + dy * speed;
+      if (!isCircleBlocked(g.map, g.barricades, nx, e.pos.y, ENTITY_RADIUS, g.airlockSealed, g.doors)) {
+        e.pos.x = nx;
+      }
+      if (!isCircleBlocked(g.map, g.barricades, e.pos.x, ny, ENTITY_RADIUS, g.airlockSealed, g.doors)) {
+        e.pos.y = ny;
+      }
+      e.facing = Math.atan2(dy, dx);
+      if (e.pos.x === ox && e.pos.y === oy) {
+        // rammed a bulkhead mid-lunge
+        e.tackleT = 0;
+        applyDamage(g, e, 5, "tackle impact", e.id);
+        e.stunT = Math.max(e.stunT, 0.5);
+      }
+    }
+  }
+}
+
 /** Resolves kinematic throw & shove impulses with bulkhead/barricade slam damage. */
 function updateKinematics(g: Game, dt: number) {
   const drag = Math.pow(0.025, dt);
@@ -1710,14 +2031,14 @@ function updateKinematics(g: Game, dt: number) {
     let slammed = false;
     let hitTile: Vec | null = null;
 
-    if (!isCircleBlocked(g.map, g.barricades, nx, e.pos.y, ENTITY_RADIUS, g.airlockSealed)) {
+    if (!isCircleBlocked(g.map, g.barricades, nx, e.pos.y, ENTITY_RADIUS, g.airlockSealed, g.doors)) {
       e.pos.x = nx;
     } else {
       hitTile = { x: Math.floor(nx + Math.sign(e.vel.x) * ENTITY_RADIUS), y: Math.floor(e.pos.y) };
       e.vel.x = -e.vel.x * 0.18;
       slammed = true;
     }
-    if (!isCircleBlocked(g.map, g.barricades, e.pos.x, ny, ENTITY_RADIUS, g.airlockSealed)) {
+    if (!isCircleBlocked(g.map, g.barricades, e.pos.x, ny, ENTITY_RADIUS, g.airlockSealed, g.doors)) {
       e.pos.y = ny;
     } else {
       hitTile = { x: Math.floor(e.pos.x), y: Math.floor(ny + Math.sign(e.vel.y) * ENTITY_RADIUS) };
@@ -1815,7 +2136,7 @@ function updateGrapples(g: Game, dt: number) {
     for (const r of [0.68, 0.48, 0.28]) {
       const tx = grabber.pos.x + cos * r;
       const ty = grabber.pos.y + sin * r;
-      if (!isCircleBlocked(g.map, g.barricades, tx, ty, ENTITY_RADIUS, g.airlockSealed)) {
+      if (!isCircleBlocked(g.map, g.barricades, tx, ty, ENTITY_RADIUS, g.airlockSealed, g.doors)) {
         e.pos.x = tx;
         e.pos.y = ty;
         placed = true;
@@ -1844,7 +2165,7 @@ function updateDragging(g: Game, dt: number) {
     }
     const tx = d.pos.x - Math.cos(d.facing) * 0.78;
     const ty = d.pos.y - Math.sin(d.facing) * 0.78;
-    if (!isCircleBlocked(g.map, g.barricades, tx, ty, ENTITY_RADIUS * 0.85, g.airlockSealed)) {
+    if (!isCircleBlocked(g.map, g.barricades, tx, ty, ENTITY_RADIUS * 0.85, g.airlockSealed, g.doors)) {
       const moved = Math.hypot(tx - e.pos.x, ty - e.pos.y);
       e.pos.x = tx;
       e.pos.y = ty;
@@ -1870,11 +2191,11 @@ function separate(g: Game) {
         const push = (0.6 - d) / 2;
         const ux = dx / d;
         const uy = dy / d;
-        if (!isCircleBlocked(g.map, g.barricades, a.pos.x - ux * push, a.pos.y - uy * push, ENTITY_RADIUS, g.airlockSealed)) {
+        if (!isCircleBlocked(g.map, g.barricades, a.pos.x - ux * push, a.pos.y - uy * push, ENTITY_RADIUS, g.airlockSealed, g.doors)) {
           a.pos.x -= ux * push;
           a.pos.y -= uy * push;
         }
-        if (!isCircleBlocked(g.map, g.barricades, b.pos.x + ux * push, b.pos.y + uy * push, ENTITY_RADIUS, g.airlockSealed)) {
+        if (!isCircleBlocked(g.map, g.barricades, b.pos.x + ux * push, b.pos.y + uy * push, ENTITY_RADIUS, g.airlockSealed, g.doors)) {
           b.pos.x += ux * push;
           b.pos.y += uy * push;
         }
@@ -2497,11 +2818,13 @@ function updateVisuals(g: Game, dt: number) {
 function simulateTick(g: Game, dt: number) {
   g.time += dt;
   updateShip(g, dt);
+  updateDoors(g, dt);
   updatePlayer(g, dt);
   for (const e of g.entities) {
     if (e.id === g.playerId) continue;
     updateEntity(g, e, dt);
   }
+  updateTackles(g, dt);
   updateKinematics(g, dt);
   updateGrapples(g, dt);
   updateDragging(g, dt);

@@ -5,6 +5,7 @@ import { BARRICADE_SPLINTER_HP, ENTITY_RADIUS } from "./catalog";
 import type {
   Barricade,
   Door,
+  Game,
   Prop,
   Room,
   RoomId,
@@ -49,7 +50,10 @@ export const ROOMS: Room[] = [
   { id: "airlock", code: "06", name: "AIRLOCK", x0: 27, y0: 9, x1: 28, y1: 11, tint: "#2d1a1a", accent: "#e06a5a" },
 ];
 
-export const DOORS: Door[] = [
+export const DOOR_HP = 140;
+
+/** Static hatch catalog. Runtime state lives in per-game `Game.doors` clones. */
+const DOOR_CATALOG: Omit<Door, "open" | "openT" | "closeT" | "hp">[] = [
   { id: "D-BRIDGE-E", x: 9, y: 3, label: "BRIDGE EAST HATCH", orientation: "v" },
   { id: "D-BRIDGE-S", x: 4, y: 6, label: "BRIDGE SOUTH HATCH", orientation: "h" },
   { id: "D-MED-W", x: 20, y: 3, label: "MEDBAY WEST HATCH", orientation: "v" },
@@ -64,6 +68,14 @@ export const DOORS: Door[] = [
   { id: "D-QTR-N", x: 25, y: 14, label: "QUARTERS NORTH HATCH", orientation: "h" },
   { id: "D-QTR-W", x: 20, y: 17, label: "QUARTERS WEST HATCH", orientation: "v" },
 ];
+
+export const DOORS: Door[] = DOOR_CATALOG.map((d) => ({
+  ...d,
+  open: true,
+  openT: 1,
+  closeT: 0,
+  hp: DOOR_HP,
+}));
 
 export const AIRLOCK_DOOR: Door = DOORS.find((d) => d.id === "D-AIRLOCK")!;
 export const AIRLOCK_PANEL_POS: Vec = { x: 25.5, y: 9.5 };
@@ -261,6 +273,26 @@ export function doorAt(x: number, y: number): Door | undefined {
   return DOOR_BY_KEY.get(`${x},${y}`);
 }
 
+/** Runtime door lookup on the per-game door list. */
+export function runtimeDoorAt(doors: readonly Door[], x: number, y: number): Door | undefined {
+  for (const d of doors) if (d.x === x && d.y === y) return d;
+  return undefined;
+}
+
+/** DS `doorPassable`: aperture is far enough open, or the hatch is breached. */
+export function doorPassable(d: Door): boolean {
+  return d.openT > 0.58 || d.hp <= 0;
+}
+
+/** DS `doorOccupied`: an actor body is standing in the threshold. */
+export function doorOccupied(g: Game, d: Door, radius = 0.35): boolean {
+  const cx = d.x + 0.5;
+  const cy = d.y + 0.5;
+  return g.entities.some(
+    (e) => !e.ejected && !e.dead && Math.hypot(e.pos.x - cx, e.pos.y - cy) < radius
+  );
+}
+
 export function barricadeKey(x: number, y: number): string {
   return `${x},${y}`;
 }
@@ -277,11 +309,16 @@ export function isBlocked(
   barricades: Record<string, Barricade>,
   x: number,
   y: number,
-  airlockSealed = false
+  airlockSealed = false,
+  doors?: readonly Door[]
 ): boolean {
   if (isWallTile(map, x, y)) return true;
   if (SOLID_PROP_KEYS.has(`${x},${y}`)) return true;
   if (airlockSealed && x === AIRLOCK_DOOR.x && y === AIRLOCK_DOOR.y) return true;
+  if (doors) {
+    const d = runtimeDoorAt(doors, x, y);
+    if (d && !doorPassable(d)) return true;
+  }
   const b = barricades[barricadeKey(x, y)];
   return !!(b && b.hp > 0);
 }
@@ -293,7 +330,8 @@ export function isCircleBlocked(
   wx: number,
   wy: number,
   radius = ENTITY_RADIUS,
-  airlockSealed = false
+  airlockSealed = false,
+  doors?: readonly Door[]
 ): boolean {
   const minX = Math.floor(wx - radius);
   const maxX = Math.floor(wx + radius);
@@ -301,7 +339,7 @@ export function isCircleBlocked(
   const maxY = Math.floor(wy + radius);
   for (let ty = minY; ty <= maxY; ty++) {
     for (let tx = minX; tx <= maxX; tx++) {
-      if (!isBlocked(map, barricades, tx, ty, airlockSealed)) continue;
+      if (!isBlocked(map, barricades, tx, ty, airlockSealed, doors)) continue;
       const cx = Math.max(tx, Math.min(wx, tx + 1));
       const cy = Math.max(ty, Math.min(wy, ty + 1));
       const dx = wx - cx;
@@ -318,11 +356,16 @@ export function isBlockedForSight(
   x: number,
   y: number,
   barricades?: Record<string, Barricade>,
-  airlockSealed = false
+  airlockSealed = false,
+  doors?: readonly Door[]
 ): boolean {  if (isWallTile(map, x, y)) return true;
   if (tileAt(map, x, y) === "v") return true; // vent grates block sightlines
   if (TALL_PROP_KEYS.has(`${x},${y}`)) return true;
   if (airlockSealed && x === AIRLOCK_DOOR.x && y === AIRLOCK_DOOR.y) return false; // viewport glass
+  if (doors) {
+    const d = runtimeDoorAt(doors, x, y);
+    if (d && !doorPassable(d)) return true; // closed hatch seals the sightline
+  }
   if (barricades) {
     const b = barricades[barricadeKey(x, y)];
     if (b && b.hp > BARRICADE_SPLINTER_HP) return true;
@@ -334,7 +377,8 @@ export function lineOfSight(
   map: ShipMap,
   a: Vec,
   b: Vec,
-  barricades?: Record<string, Barricade>
+  barricades?: Record<string, Barricade>,
+  doors?: readonly Door[]
 ): boolean {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -349,7 +393,7 @@ export function lineOfSight(
     const x = Math.floor(a.x + dx * t);
     const y = Math.floor(a.y + dy * t);
     if ((x === ax && y === ay) || (x === bx && y === by)) continue;
-    if (isBlockedForSight(map, x, y, barricades)) return false;
+    if (isBlockedForSight(map, x, y, barricades, false, doors)) return false;
   }
   return true;
 }
@@ -360,17 +404,18 @@ export function castRay(
   angle: number,
   maxDist: number,
   barricades?: Record<string, Barricade>,
-  step = 0.14
+  step = 0.14,
+  doors?: readonly Door[]
 ): number {
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
   for (let d = step; d <= maxDist; d += step) {
     const x = Math.floor(origin.x + cos * d);
     const y = Math.floor(origin.y + sin * d);
-    if (isBlockedForSight(map, x, y, barricades)) {
+    if (isBlockedForSight(map, x, y, barricades, false, doors)) {
       // One binary refinement step for crisp wall-hugging shadow edges
       const mid = d - step * 0.5;
-      if (isBlockedForSight(map, Math.floor(origin.x + cos * mid), Math.floor(origin.y + sin * mid), barricades)) {
+      if (isBlockedForSight(map, Math.floor(origin.x + cos * mid), Math.floor(origin.y + sin * mid), barricades, false, doors)) {
         return Math.max(0, d - step * 0.75);
       }
       return Math.max(0, d - step * 0.25);

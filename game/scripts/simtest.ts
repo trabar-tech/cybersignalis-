@@ -3,8 +3,17 @@ import {
   canSee,
   continueRun,
   createGame,
+  canSprint,
   doAttack,
   doEject,
+  doQuickSwap,
+  doSlamDoor,
+  doStowWeapon,
+  doTackle,
+  doToggleDoor,
+  doToggleProne,
+  doToggleWalk,
+  speedOf,
   doGesture,
   doGrab,
   doInteract,
@@ -39,6 +48,7 @@ import {
   barricadeKey,
   barricadeStage,
   exportBlueprintJson,
+  isBlocked,
   isCircleBlocked,
   validateShipDetailed,
 } from "../src/game/ship";
@@ -989,3 +999,146 @@ import { acousticDistance as m28Acoustic, fireSidearm as m28Fire, startAirlockCy
   console.log(`ACOUSTIC ATTENUATION TEST: PASS (${d.toFixed(1)} vs ${Math.hypot(to.x - from.x, to.y - from.y).toFixed(1)})`);
 }
 console.log("M2.8 SYSTEM SUITES PASSED.");
+
+// ─── P2.1 stance & weapon verbs (DS selftests 8426–8458 parity) ──────────────
+import { followGoal, updateDoors } from "../src/game/sim";
+
+{
+  // Prone stealth: prone targets and prone observers drop out of sight at range
+  const g = createGame(baseOpts("security"));
+  const p = getPlayer(g)!;
+  const t = getThreat(g)!;
+  for (const e of g.entities) if (e.faction === "crew" && e.id !== p.id) e.pos = { x: 24.5, y: 4.5 };
+  p.pos = { x: 5.5, y: 7.5 };
+  t.pos = { x: 14.5, y: 7.5 }; // 9 tiles down the open y=7 corridor
+  t.facing = Math.atan2(p.pos.y - t.pos.y, p.pos.x - t.pos.x);
+  assert(canSee(g, t, p, false), "Standing target at 9 tiles must be seen");
+  p.prone = true;
+  assert(!canSee(g, t, p, false), "Prone target at 9 tiles must drop out of sight (DS x0.5)");
+  p.prone = false;
+  t.prone = true;
+  assert(!canSee(g, t, p, false), "Prone observer at 9 tiles must lose the sighting (DS x0.82)");
+  t.prone = false;
+  console.log("PRONE STEALTH TEST: PASS");
+}
+
+{
+  // Tackle: running start lands a lunge with damage + stun + knockdown on the weak
+  const g = createGame({ ...baseOpts("security"), npcCount: 1 });
+  const p = getPlayer(g)!;
+  const t = getThreat(g)!;
+  for (const e of g.entities) if (e.faction === "crew" && e.id !== p.id) e.pos = { x: 24.5, y: 4.5 };
+  p.pos = { x: 5.5, y: 10.5 };
+  t.pos = { x: 7.1, y: 10.5 };
+  t.stamina = 20; // weakened target gets knocked down
+  p.facing = 0;
+  g.input.sprint = true;
+  assert(doTackle(g), "Tackle must start with a running start and a target in the cone");
+  assert(p.stamina === 75 && p.tackleCd > 0, "Tackle costs 25 stamina and sets the cooldown");
+  for (let i = 0; i < 20; i++) stepGame(g, 1 / 30);
+  assert(g.stats.tackles === 1, "Tackle impact must land exactly once");
+  assert(t.hp < 100 || t.stunT > 0, "Tackle must deal damage or stun");
+  assert(t.downT === 0, "DS rule: monsters never go down from a tackle");
+  g.input.sprint = false;
+  // DS down rule: only non-rogue (crew) targets get knocked down — the monster tackles YOU
+  p.pos = { x: 5.5, y: 10.5 };
+  p.stamina = 20;
+  p.downT = 0;
+  p.prone = false;
+  t.pos = { x: 7.1, y: 10.5 };
+  t.tackleT = 0.42;
+  t.tackleTargetId = p.id;
+  for (let i = 0; i < 20; i++) stepGame(g, 1 / 30);
+  assert(
+    g.stats.tackles === 2 && p.downT > 0 && p.prone && p.hp >= 15,
+    "Weakened crew target must be knocked down (DS down 32s, hp floored at 15)"
+  );
+  console.log("TACKLE TEST: PASS");
+}
+
+{
+  // Door slam: D-CARGO-W open → closed, threshold victim punished, hatch loses HP
+  const g = createGame(baseOpts("quartermaster"));
+  const p = getPlayer(g)!;
+  const t = getThreat(g)!;
+  const door = g.doors.find((d) => d.id === "D-CARGO-W")!;
+  p.pos = { x: door.x - 0.55, y: door.y + 0.5 };
+  t.pos = { x: door.x + 0.5, y: door.y + 0.5 }; // standing in the threshold
+  const thpBefore = t.hp;
+  assert(door.open, "Hatch starts open");
+  assert(doSlamDoor(g), "Slam must fire from 2 tiles");
+  assert(!door.open && g.stats.slams === 1, "Slam must close the hatch and count");
+  assert(door.hp === 134, "Slam must chip 6 hatch HP");
+  assert(p.stamina === 90, "Slam costs 10 stamina");
+  assert(t.hp < thpBefore && t.stunT > 0, "Threshold victim must take damage and be stunned");
+  console.log("DOOR SLAM TEST: PASS");
+}
+
+{
+  // Quick swap channel cycles to the secondary weapon; stow empties the hands
+  const g = createGame({ ...baseOpts("engineer"), npcCount: 1 });
+  const p = getPlayer(g)!;
+  for (const e of g.entities) if (e.id !== p.id) e.pos = { x: 24.5, y: 4.5 };
+  p.weapon = "pistol";
+  p.secondaryWeapon = "wrench";
+  doQuickSwap(g);
+  assert(p.workKind === "swap" && p.workT > 0, "Quick swap must start a channel");
+  for (let i = 0; i < 20; i++) stepGame(g, 1 / 30);
+  assert(p.weapon === "wrench" && p.secondaryWeapon === "pistol", "Swap must cycle weapons");
+  p.weapon = "pistol";
+  p.secondaryWeapon = "none";
+  doStowWeapon(g);
+  assert(p.workKind === "stow" && p.workT > 0, "Stow must start a channel");
+  for (let i = 0; i < 20; i++) stepGame(g, 1 / 30);
+  assert(p.weapon === "none" && p.secondaryWeapon === "pistol", "Stow must leave hands empty");
+  console.log("QUICK SWAP & STOW TEST: PASS");
+}
+
+{
+  // Stance speeds: prone crawl < forward/2, quiet walk slower, sprint denied prone
+  const g = createGame(baseOpts("security"));
+  const p = getPlayer(g)!;
+  const forward = speedOf(g, p);
+  doToggleProne(g);
+  assert(p.prone, "Toggle prone must set the prone flag (drawProne model path)");
+  assert(speedOf(g, p) < forward * 0.5, "Prone plan speed must be under half of forward");
+  assert(!canSprint(g, p), "Prone denies sprinting");
+  doToggleProne(g);
+  doToggleWalk(g);
+  assert(p.walkMode && speedOf(g, p) < forward, "Quiet walk must slow movement");
+  assert(!canSprint(g, p), "Quiet walk denies sprinting");
+  doToggleWalk(g);
+  console.log("STANCE SPEED TEST: PASS");
+}
+
+{
+  // Door machine: closed hatches block movement and sight, crews crank them open
+  const g = createGame({ ...baseOpts("engineer"), npcCount: 1 });
+  const p = getPlayer(g)!;
+  const t = getThreat(g)!;
+  t.pos = { x: 24.5, y: 4.5 };
+  const door = g.doors.find((d) => d.id === "D-CARGO-W")!;
+  p.pos = { x: door.x - 0.55, y: door.y + 0.5 };
+  doToggleDoor(g);
+  assert(!door.open, "Manual close must dog the hatch");
+  for (let i = 0; i < 4; i++) updateDoors(g, 1 / 30); // aperture closes (openT past 0.58)
+  assert(isBlocked(g.map, g.barricades, door.x, door.y, g.airlockSealed, g.doors), "Closed hatch must block movement");
+  const spotter = getThreat(g)!;
+  spotter.pos = { x: 11.5, y: 10.5 };
+  spotter.facing = Math.atan2(p.pos.y - spotter.pos.y, p.pos.x - spotter.pos.x);
+  assert(!canSee(g, spotter, p, false), "Closed hatch must seal the sightline");
+  // A crew hand crossing the hatch cranks it open, and it re-closes behind them
+  const crew = g.entities.find((e) => e.faction === "crew" && e.id !== p.id)!;
+  crew.pos = { x: 8.4, y: 10.5 };
+  crew.goal = { x: 13.5, y: 10.5 };
+  crew.path = [];
+  for (let i = 0; i < 60; i++) {
+    followGoal(g, crew, 1 / 30, 1, false);
+    updateDoors(g, 1 / 30);
+  }
+  assert(crew.pos.x > 10, "Crew must cross the sealed hatch");
+  for (let i = 0; i < 150; i++) updateDoors(g, 1 / 30);
+  assert(!door.open, "Hatch must auto-close after the pass-through timer");
+  console.log("DOOR MACHINE TEST: PASS");
+}
+console.log("P2.1 STANCE & WEAPON VERBS SUITES PASSED.");

@@ -424,7 +424,7 @@ export function decideCrew(g: Game, e: Entity) {
     e.state = "flee";
     e.goal = roomAnchor(safestRoom(g, threat.pos));
     e.goalId = "safe";
-    const door = nearestDoor(e, 1.75);
+    const door = nearestDoor(g, e, 1.75);
     if (door && !g.barricades[barricadeKey(door.x, door.y)] && e.inventory.scrap > 0) {
       e.state = "barricade";
     }
@@ -438,7 +438,7 @@ export function decideCrew(g: Game, e: Entity) {
     memThreat &&
     memThreat.confidence > 0.5 &&
     e.inventory.scrap > 0 &&
-    nearestDoor(e, 1.7)
+    nearestDoor(g, e, 1.7)
   ) {
     e.state = "barricade";
     return;
@@ -730,7 +730,7 @@ export function actCrew(g: Game, e: Entity, dt: number) {
       break;
     }
     case "barricade": {
-      const door = nearestDoor(e, 1.9);
+      const door = nearestDoor(g, e, 1.9);
       if (!door || g.barricades[barricadeKey(door.x, door.y)] || e.inventory.scrap <= 0) {
         e.state = "flee";
         e.goal = null;
@@ -1700,7 +1700,7 @@ export function findCoverTile(g: Game, e: Entity, threat: Entity): Vec | null {
     cached &&
     g.time - cached.t < 1.5 &&
     !isBlocked(g.map, g.barricades, Math.floor(cached.pos.x), Math.floor(cached.pos.y), g.airlockSealed) &&
-    !lineOfSight(g.map, threat.pos, cached.pos, g.barricades) &&
+    !lineOfSight(g.map, threat.pos, cached.pos, g.barricades, g.doors) &&
     dist(cached.pos, threat.pos) >= 3.5
   ) {
     return dist(e.pos, cached.pos) < 9 ? { ...cached.pos } : null;
@@ -1716,7 +1716,7 @@ export function findCoverTile(g: Game, e: Entity, threat: Entity): Vec | null {
       if (isBlocked(g.map, g.barricades, x, y, g.airlockSealed)) continue;
       if (roomAt(x + 0.5, y + 0.5) === "airlock") continue;
       const cand: Vec = { x: x + 0.5, y: y + 0.5 };
-      if (lineOfSight(g.map, threat.pos, cand, g.barricades)) continue; // Unit 07 can see this tile
+      if (lineOfSight(g.map, threat.pos, cand, g.barricades, g.doors)) continue; // Unit 07 can see this tile
       const dThreat = dist(cand, threat.pos);
       if (dThreat < 3.5) continue;
       const dMe = dist(cand, e.pos);

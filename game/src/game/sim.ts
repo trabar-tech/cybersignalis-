@@ -16,7 +16,9 @@ import {
 import {
   AIRLOCK_DOOR,
   AIRLOCK_PANEL_POS,
-  DOORS,
+  doorOccupied,
+  doorPassable,
+  runtimeDoorAt,
   PROPS,
   ROOMS,
   barricadeKey,
@@ -109,9 +111,22 @@ export function canSprint(g: Game, e: Entity): boolean {
     !e.grabbedBy &&
     !e.restrained &&
     !e.unconscious &&
+    !e.prone &&
+    !e.walkMode &&
+    e.stunT <= 0 &&
+    e.downT <= 0 &&
+    e.stamina > 8 &&
+    e.fatigue < 88 &&
+    !legInjury(e) &&
     !isDragging(g, e) &&
-    e.stamina > 3 &&
     encumbranceOf(g, e) < MAX_SPRINT_LOAD
+  );
+}
+
+/** DS `hasLegWound`: an unsplinted leg wound at severity blocks sprinting. */
+function legInjury(e: Entity): boolean {
+  return e.wounds.some(
+    (w) => (w.part === "legL" || w.part === "legR") && w.severity >= 45 && !w.splint
   );
 }
 
@@ -164,27 +179,30 @@ export function viewFov(e: Entity): number {
   return (e.faction === "threat" ? 2.1 : 1.75) * (e.downed ? 0.72 : 1);
 }
 
-export function canSeePoint(g: Game, a: Entity, pt: Vec): boolean {
+export function canSeePoint(g: Game, a: Entity, pt: Vec, target?: Entity | null): boolean {
   if (a.dead || a.unconscious) return false;
   const d = dist(a.pos, pt);
-  const range = viewRange(a) * (onVentTile(pt) ? 0.55 : 1);
+  // DS canSee: prone observers squint; prone targets vanish into the deck.
+  let range = viewRange(a) * (a.prone ? 0.82 : 1);
+  if (target?.prone) range *= target.id === g.playerId ? 0.5 : 0.58;
+  range *= onVentTile(pt) ? 0.55 : 1;
   if (d > range) return false;
   if (d > PERIPHERAL_RANGE) {
     const bearing = Math.atan2(pt.y - a.pos.y, pt.x - a.pos.x);
     if (Math.abs(angleDiff(a.facing, bearing)) > viewFov(a) / 2) return false;
   }
-  return lineOfSight(g.map, a.pos, pt, g.barricades);
+  return lineOfSight(g.map, a.pos, pt, g.barricades, g.doors);
 }
 
 /** LOS check between entities. Corpses remain visible unless ejected or `includeDead=false`. */
 export function canSee(g: Game, a: Entity, b: Entity, includeDead = true): boolean {
   if (a.dead || a.unconscious || b.ejected) return false;
   if (!includeDead && b.dead) return false;
-  return canSeePoint(g, a, b.pos);
+  return canSeePoint(g, a, b.pos, b);
 }
 
 export function speedOf(g: Game, e: Entity): number {
-  if (e.dead || e.downed || e.restrained || e.unconscious || e.grabbedBy) return 0;
+  if (e.dead || e.downed || e.restrained || e.unconscious || e.grabbedBy || e.downT > 0) return 0;
   let s = e.speedBase;
   if (e.faction === "threat") {
     s *= 0.85 + g.config.aggression * 0.15 + g.config.mutation * 0.04;
@@ -204,6 +222,9 @@ export function speedOf(g: Game, e: Entity): number {
     s *= e.faction === "threat" ? 0.9 : 0.62;
   }
   s *= woundMods(e).speed;
+  if (e.prone) s *= 0.28; // DS prone crawl (plan speed well under half of forward)
+  else if (e.walkMode) s *= 0.64; // DS quiet walk 1.75 vs WALK 2.75
+  if (e.stunT > 0) s *= 0.45; // DS stunned speed
   return s;
 }
 
@@ -342,7 +363,12 @@ export function emitSound(
     if (effectiveDistance > radius) continue;
     const strength = clamp(1 - effectiveDistance / Math.max(0.1, radius), 0, 1);
     const urgent = isUrgentSound(label);
-    const actionable = radius >= 5.5 || urgent || (source?.faction === "threat" && radius >= 5);
+    const isStep = label === "BOOTS" || label === "FOOTSTEP";
+    // Footsteps only give the walker away at close quarters (DS hearSound
+    // intensity floor): the player's gait is a stealth signal, NPC boots are ambience.
+    const actionable = isStep
+      ? source !== null && source.id === g.playerId && strength >= 0.42
+      : radius >= 5.5 || urgent || (source?.faction === "threat" && radius >= 5);
     if (actionable) {
       const heard: HeardSignal = {
         id: waveId,
@@ -360,7 +386,7 @@ export function emitSound(
         if (e.heardSignals.length > 8) e.heardSignals.shift();
       }
     }
-    if (e.faction === "crew" && e.id !== g.playerId) {
+    if (e.faction === "crew" && e.id !== g.playerId && !isStep) {
       if (radius >= 6) e.stress = clamp(e.stress + 5 + strength * 8, 0, 100);
     }
   }
@@ -394,6 +420,8 @@ export function acousticDistance(g: Game, from: Vec, to: Vec): number {
     }
     const barricade = g.barricades[barricadeKey(x, y)];
     if (barricade && barricade.hp > 30) obstructionCost += 0.85;
+    const hatch = runtimeDoorAt(g.doors, x, y);
+    if (hatch && !doorPassable(hatch)) obstructionCost += 0.85;
     const prop = propAt(x, y);
     if (prop?.tall) obstructionCost += 0.22;
     if (onVentTile({ x: x + 0.5, y: y + 0.5 })) obstructionCost += 0.18;
@@ -450,10 +478,10 @@ export function nearestProp(from: Entity, range: number): Prop | undefined {
   return best;
 }
 
-export function nearestDoor(from: Entity, range: number): Door | undefined {
+export function nearestDoor(g: Game, from: Entity, range: number): Door | undefined {
   let best: Door | undefined;
   let bd = range;
-  for (const d of DOORS) {
+  for (const d of g.doors) {
     const dd = Math.hypot(d.x + 0.5 - from.pos.x, d.y + 0.5 - from.pos.y);
     if (dd < bd) {
       bd = dd;
@@ -479,24 +507,70 @@ export function moveEntity(
     e.stamina = Math.max(0, e.stamina - 22 * dt);
     const fatMult = e.traits.includes("insomniac") ? 0.65 : 1;
     e.fatigue = clamp(e.fatigue + 2.3 * fatMult * dt, 0, 100);
-    e.stepNoiseT -= dt;
-    if (e.stepNoiseT <= 0) {
-      e.stepNoiseT = 0.5;
-      emitSound(g, e.pos, e, 4.6, "BOOTS", "rgba(126,214,200,0.28)");
-      pushSfx(g, "step", e.pos, 0.55);
-    }
   }
   const step = sp * dt;
+  const ox = e.pos.x;
+  const oy = e.pos.y;
   const nx = e.pos.x + dx * step;
   const ny = e.pos.y + dy * step;
-  if (!isCircleBlocked(g.map, g.barricades, nx, e.pos.y, ENTITY_RADIUS, g.airlockSealed)) {
+  if (!isCircleBlocked(g.map, g.barricades, nx, e.pos.y, ENTITY_RADIUS, g.airlockSealed, g.doors)) {
     e.pos.x = nx;
   }
-  if (!isCircleBlocked(g.map, g.barricades, e.pos.x, ny, ENTITY_RADIUS, g.airlockSealed)) {
+  if (!isCircleBlocked(g.map, g.barricades, e.pos.x, ny, ENTITY_RADIUS, g.airlockSealed, g.doors)) {
     e.pos.y = ny;
   }
   e.pos.x = clamp(e.pos.x, 1.0 + ENTITY_RADIUS, g.map.w - 1.0 - ENTITY_RADIUS);
   e.pos.y = clamp(e.pos.y, 1.0 + ENTITY_RADIUS, g.map.h - 1.0 - ENTITY_RADIUS);
+  // DS footstep cadence + loudN/radN table: stance decides both timing and radius.
+  const moved = Math.hypot(e.pos.x - ox, e.pos.y - oy);
+  if (moved > 0.004) {
+    const cadence = e.prone ? 0.32 : sprint ? 1.65 : e.walkMode ? 0.72 : 1;
+    e.stepNoiseT -= dt * cadence;
+    if (e.stepNoiseT <= 0) {
+      e.stepNoiseT = e.prone ? 0.8 : 0.44;
+      const isThreat = e.faction === "threat";
+      const rad = e.prone
+        ? isThreat
+          ? 1.5
+          : 1.2
+        : sprint
+          ? isThreat
+            ? 9.5
+            : 7.8
+          : e.walkMode
+            ? 2.3
+            : isThreat
+              ? 6.2
+              : 3.8;
+      const label = e.id === g.playerId ? "FOOTSTEP" : "BOOTS";
+      emitSound(g, e.pos, e, rad, label, "rgba(126,214,200,0.28)");
+      pushSfx(g, "step", e.pos, sprint ? 0.55 : 0.32);
+    }
+  }
+}
+
+/**
+ * DS `updateDoors` (refined): breach forces open; scheduled auto-close checks the
+ * threshold first and retries while someone stands in it; manual closes and slams
+ * (`closeT === 0`) are never re-opened by occupancy — a slam stays slammed.
+ */
+export function updateDoors(g: Game, dt: number) {
+  for (const d of g.doors) {
+    if (d.hp <= 0) {
+      d.open = true;
+      d.closeT = 0;
+    }
+    if (d.closeT > 0) {
+      d.closeT -= dt;
+      if (d.closeT <= 0) {
+        if (doorOccupied(g, d)) d.closeT = 0.25; // hold the hatch for the body in the threshold
+        else d.open = false;
+      }
+    }
+    const target = d.open ? 1 : 0;
+    const step = dt * 6.5;
+    d.openT += clamp(target - d.openT, -step, step);
+  }
 }
 
 function adjacentBarricadeOnPath(g: Game, e: Entity): { x: number; y: number } | null {
@@ -631,6 +705,12 @@ export function followGoal(
   }
 
   const wp = e.path[0] ?? e.goal;
+  // DS walkAlong: a closed hatch in our path opens as we approach and re-closes behind us.
+  const wd = runtimeDoorAt(g.doors, Math.floor(wp.x), Math.floor(wp.y));
+  if (wd && !wd.open && wd.hp > 0 && dist(e.pos, { x: wd.x + 0.5, y: wd.y + 0.5 }) < 1.6) {
+    wd.open = true;
+    wd.closeT = e.state === "flee" ? 0.28 : 4;
+  }
   let dx = wp.x - e.pos.x;
   let dy = wp.y - e.pos.y;
   const len = Math.hypot(dx, dy) || 1;
@@ -653,6 +733,15 @@ export function followGoal(
   moveEntity(g, e, dx, dy, dt, false, mult);
   e.facing = Math.atan2(dy, dx);
   e.animT += dt * 6;
+  // DS build-b thruDoor: fleeing units remember the hatch they just crossed
+  // so they can slam it shut behind them once clear.
+  if (e.state === "flee") {
+    const nd = runtimeDoorAt(g.doors, Math.floor(e.pos.x), Math.floor(e.pos.y));
+    if (nd && nd.open && dist(e.pos, { x: nd.x + 0.5, y: nd.y + 0.5 }) < 0.65) {
+      e.thruDoorId = nd.id;
+      e.thruDoorT = 3;
+    }
+  }
   return false;
 }
 

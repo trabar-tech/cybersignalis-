@@ -180,6 +180,18 @@ export function sfx(kind: SfxKind, scale = 1) {
       case "step":
         playNoise(0.05, 0.08 * s, 360, "lowpass");
         break;
+      case "slam":
+        playNoise(0.22, 0.34 * s, 240, "lowpass");
+        playTone(88, 36, 0.22, 0.3 * s, "sawtooth");
+        break;
+      case "tackle":
+        playNoise(0.18, 0.26 * s, 380, "lowpass");
+        playTone(140, 60, 0.16, 0.22 * s, "triangle");
+        break;
+      case "door":
+        playNoise(0.1, 0.18 * s, 300, "lowpass");
+        playTone(120, 70, 0.12, 0.14 * s, "triangle");
+        break;
       case "heartbeat":
         playTone(58, 34, 0.14, 0.22 * s, "sine");
         playTone(52, 30, 0.16, 0.16 * s, "sine", 0.19);

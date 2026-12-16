@@ -15,6 +15,7 @@ import {
 } from "./ship";
 import {
   canSee,
+  canSprint,
   encumbranceOf,
   getPlayer,
   hesitation,
@@ -438,7 +439,7 @@ export function examineAny(g: Game, target: ExamineTarget): ExamineReport | null
   }
 
   if (target.kind === "door") {
-    const d = DOORS.find((x) => x.id === target.id);
+    const d = g.doors.find((x) => x.id === target.id);
     if (!d) return null;
     const b = g.barricades[barricadeKey(d.x, d.y)];
     const stage = barricadeStage(b);
@@ -448,11 +449,24 @@ export function examineAny(g: Game, target: ExamineTarget): ExamineReport | null
     return {
       id: d.id,
       target,
-      title: sealed ? "MAG-SEALED" : stage === "NONE" ? "OPEN HATCH" : `${stage} BARRICADE`,
+      title: sealed
+        ? "MAG-SEALED"
+        : stage !== "NONE"
+          ? `${stage} BARRICADE`
+          : d.hp <= 0
+            ? "BREACHED HATCH"
+            : d.open
+              ? "OPEN HATCH"
+              : "CLOSED HATCH",
       subject: d.label,
       role: "BULKHEAD HATCH",
       status: `GRID (${d.x}, ${d.y})`,
       vitals: [
+        {
+          label: "HATCH",
+          value: `${Math.round(d.hp)}/140`,
+          tone: d.hp <= 0 ? "bad" : d.hp < 70 ? "warn" : "good",
+        },
         {
           label: "BRACING",
           value: b ? `${Math.round(b.hp)}/${b.max}` : "0/60",
@@ -466,7 +480,11 @@ export function examineAny(g: Game, target: ExamineTarget): ExamineReport | null
             ? "Welded scrap cross-members seal both sightlines and passage. Takes multiple heavy strikes to breach."
             : stage === "SPLINTERED"
               ? "Buckled scrap plating hangs by one bolt — sightlines leak through the gap and one more blow shatters it."
-              : "Unbarricaded pressure hatchway. Any entity can pass freely.",
+              : d.hp <= 0
+            ? "Blown off its runners — nothing left to open or close."
+            : d.open
+              ? "Unbarricaded pressure hatchway, currently open. Slam it shut with [O] while sprinting."
+              : "Dogged shut. Seals both passage and sightlines; crews will crank it open on approach.",
       ],
       implants: ["Requires 1× SCRAP to brace or reinforce."],
       assessment: sealed
@@ -663,12 +681,20 @@ export function contextPrompt(g: Game): { key: string; label: string } | null {
     return { key: "E", label: prop.label };
   }
 
-  const door = nearestDoor(p, 1.95);
+  const door = nearestDoor(g, p, 1.95);
   if (door) {
     if (g.airlockSealed && door.id === "D-AIRLOCK") {
       return { key: "—", label: "AIRLOCK MAG-SEALED" };
     }
     const b = g.barricades[barricadeKey(door.x, door.y)];
+    if (!b && door.hp > 0) {
+      if (door.open) {
+        return g.input.sprint && canSprint(g, p) && p.stamina >= 10
+          ? { key: "O", label: `SLAM ${door.label}` }
+          : { key: "O", label: `CLOSE ${door.label}` };
+      }
+      return { key: "O", label: `OPEN ${door.label}` };
+    }
     return {
       key: "E",
       label: b

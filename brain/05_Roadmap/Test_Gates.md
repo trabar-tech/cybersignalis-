@@ -1,11 +1,11 @@
 ---
 type: test-gates
 status: measured
-updated: 2026-12-15
+updated: 2026-12-16
 tags: [tests, gates, verification, hollow-vessel]
 ---
 
-# Test Gates — measured 2026-12-15 (not assumed)
+# Test Gates — measured 2026-12-16 (not assumed)
 
 > Runner: `tools/verify.sh` (run from repo root; operates on `game/`). Environment: Node v22.22.3. All runs against `game/` = working copy of `raw/hollow-vessel/m3.0/` (D7).
 
@@ -15,9 +15,9 @@ tags: [tests, gates, verification, hollow-vessel]
 |---|---|---|---|
 | 1 | Types | `npm run typecheck` (`tsc --noEmit`) | ✅ exit 0 |
 | 2 | AI regression | `npm run test:ai` | ✅ exit 0 — 24 `: PASS` + `AI & SYSTEMS REGRESSIONS: ALL PASS` |
-| 3 | Sim suites | `npm run test:sim` | ✅ exit 0 — **41 `: PASS`**, 6 suite banners, ends `M2.8 SYSTEM SUITES PASSED` |
+| 3 | Sim suites | `npm run test:sim` | ✅ exit 0 — **47 `: PASS`**, 7 suite banners, ends `P2.1 STANCE & WEAPON VERBS SUITES PASSED` |
 | 4 | Determinism & snapshot | `npm run test:det` (`tsx scripts/determinism.test.ts`) | ✅ exit 0 — 8/8 PASS (`DETERMINISM & SNAPSHOT SUITES PASSED`) |
-| 5 | Build | `npm run build` | ✅ `dist/index.html` **892.53 kB** (gzip 438.40 kB), built in 1.64 s |
+| 5 | Build | `npm run build` | ✅ `dist/index.html` **901.75 kB** (gzip 440.95 kB), built in 1.72 s |
 | 6 | Single-file syntax | `node --check` ×4 | ✅ OK (dead-shift A/B, 3d-family hull-09/vesper) |
 
 ## Phase 0 — what was fixed
@@ -54,3 +54,10 @@ m2.9 `ai-regression.ts` had 2 tests m3.0 doesn't list: `CREW REST & BUNK RESERVA
 ## Related
 
 - [[HOLLOW_VESSEL]] · [[Unification_Plan]] · [[Decision_Log]] · [[Log]]
+
+## Phase 2.1 — stance & weapon verbs (2026-12-16)
+
+- Door state machine (`Game.doors`, `Door.open/openT/closeT/hp`), `updateDoors`, closed-hatch blocking for movement + sight (optional `doors` params keep old call sites valid), `findPath` still plans through closed hatches (auto-open on approach).
+- Verbs: `doQuickSwap`/`doStowWeapon`/`doToggleProne`/`doToggleWalk`/`doTackle`/`doSlamDoor`/`doToggleDoor`/`doDoorAction` (keys J/K/Z/L/I/O). `stunT`/`downT` gate both AI and player; `speedOf` prone ×0.28 / walk ×0.64 / stun ×0.45.
+- Stealth in `canSeePoint` (observer prone ×0.82; target prone ×0.5/×0.58); player footsteps audible at DS intensity floor 0.42; NPC "BOOTS" kept ambience-only (no AI drift).
+- **simtest (47 PASS)** new P2.1 parity cases (DS selftests 8426–8458): PRONE STEALTH · TACKLE · DOOR SLAM · QUICK SWAP & STOW · STANCE SPEED · DOOR MACHINE. Zero drift on the 41 legacy asserts and all 24 ai-regression asserts.

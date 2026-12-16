@@ -6,7 +6,13 @@ import {
   doEject,
   doGesture,
   doGrab,  doCarry,
+  doDoorAction,
   doInteract,
+  doQuickSwap,
+  doStowWeapon,
+  doTackle,
+  doToggleProne,
+  doToggleWalk,
 doQuickChat,
   doRestrain,
   doSwapWeapon,
@@ -224,6 +230,24 @@ export function GameCanvas({
           break;
         case "x":
           doSwapWeapon(game);
+          break;
+        case "z":
+          doToggleProne(game);
+          break;
+        case "l":
+          doToggleWalk(game);
+          break;
+        case "i":
+          doTackle(game);
+          break;
+        case "o":
+          doDoorAction(game);
+          break;
+        case "j":
+          doQuickSwap(game);
+          break;
+        case "k":
+          doStowWeapon(game);
           break;
         case "e":
           if (e.shiftKey) doCarry(game);

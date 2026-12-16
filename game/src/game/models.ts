@@ -483,7 +483,7 @@ export function drawEntityModel(ctx: Ctx, e: Entity, x: number, y: number, g: Ga
   }
   const isThreat = e.faction === "threat";
   const resting = e.state === "rest" && !e.goal && !e.dead;
-  const prone = e.downed || e.dead || e.unconscious || resting;
+  const prone = e.downed || e.dead || e.unconscious || resting || e.prone || e.downT > 0;
   const dir = worldDirToIso(e.facing);
 
   if (e.swingT > 0 && e.swingPending) {

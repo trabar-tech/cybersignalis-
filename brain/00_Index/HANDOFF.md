@@ -1,20 +1,21 @@
 ---
 type: handoff
 status: current
-updated: 2026-12-15
+updated: 2026-12-16
 tags: [handoff, state, next]
 ---
 
 # HANDOFF — state for the next session
 
-## Where things stand (2026-12-15, end of Phase 1)
+## Where things stand (2026-12-16, end of P2.1)
 
 - **Analysis: DONE.** Six archives extracted to `raw/`; analysed → this vault. Baseline commit `4468478`.
 - **User said "defaults are fine, go!"** → D8. Q1–Q8 all resolved; executing [[Unification_Plan]].
 - **Phase 0: DONE.** Working project at `game/` = file-for-file copy of `raw/hollow-vessel/m3.0/` (D7). `simtest.ts` `require()` fixed. npm scripts added. `tools/verify.sh` rewritten.
 - **Phase 1: DONE.** Seeded RNG (`game/src/game/rng.ts`, `g.rng` on every sim draw — 42 `Math.random()` replaced), mid-run snapshot save (`game/src/game/save.ts`, `hollow_vessel_save_v1`), UI: TitleScreen CONTINUE SHIFT / DISCARD, PauseMenu SAVE & QUIT, `setEnding` clears save. New `scripts/determinism.test.ts` (8 checks).
-- **Latest gate: `tools/verify.sh` exit 0** — typecheck · ai-regression (24 PASS) · simtest (41 PASS, exit 0) · test:det (8/8 PASS) · build 892.53 kB · node --check ×4. Full numbers in [[Test_Gates]].
-- **Working tree (uncommitted unless noted):** `game/` (new), `tools/verify.sh`, brain edits. Branch `arena/f60d4d64-cybersignalis`; baseline `4468478`.
+- **Phase 2.1 (P2.1 Stance & weapon verbs): DONE** (2026-12-16). DS door machine (`Door.open/openT/closeT/hp`, `Game.doors`, `updateDoors`, closed hatches block movement+sight, `findPath` plans through + auto-open), verbs `doQuickSwap`/`doStowWeapon`/`doToggleProne`/`doToggleWalk`/`doTackle`/`doSlamDoor`/`doToggleDoor`/`doDoorAction` (keys **J/K/Z/L/I/O**), `stunT`/`downT` gates, stealth modifiers in `canSeePoint`, player footsteps (DS loudN/radN), `thruDoor` flee-slam, `stats.slams/tackles`, ActionBar chips. 6 parity tests (DS selftests 8426–8458). Details in [[Log]].
+- **Latest gate: `tools/verify.sh` exit 0** — typecheck · ai-regression (24 PASS) · simtest (**47 PASS**, 7 banners) · test:det (8/8 PASS) · build 901.75 kB · node --check ×4. Full numbers in [[Test_Gates]].
+- **Working tree:** P2.1 changes on branch `arena/f60d4d64-cybersignalis` (see git log; baseline `4468478`, Phase 0+1 `453ae4f`).
 
 ## Hard rules (do not break)
 
@@ -25,13 +26,13 @@ tags: [handoff, state, next]
 5. No Rust rewrite. No new brain — this vault is the memory; update [[Log]] and this file each session.
 6. Sim randomness goes through `g.rng` (never `Math.random()`); cosmetic-only jitter may stay unseeded (see comments in examine.ts/camera.ts/render.ts/audio.ts).
 
-## Next task — Phase 2 of [[Unification_Plan]] (first checkpoint: P2.1)
+## Next task — Phase 2 of [[Unification_Plan]] (next checkpoint: P2.2)
 
 Port Dead Shift systems into the typed spine, per feature, each its own checkpoint. Order & source lines in [[Deltas]]; accepted answers in [[Decision_Log]] D8:
 - Q2 → DS = union A∪B (B bonds model, A stance verbs)
 - Q4 → port build-b bonds; Q5 → both hulls (Pale Horse default, Kestrel-9 large, Phase 3); Q6 → 3D archived; Q7 → no Rust; Q8 → start now.
 
-Start with **P2.1 Stance & weapon verbs** (`toggleProne`, `toggleWalk`, `tryTackle`, `quickSwap`, `slamDoor`; flee door-slam `thruDoor`; `Entity.prone/walkMode`; `models.ts` poses; speed table in `catalog.ts`), then P2.2 claims blackboard → … → P2.10 roster merge. Gate per checkpoint: typecheck + build + ai-regression + simtest + test:det + a new regression test for the feature.
+Next: **P2.2 Claims blackboard** (`g.claims[key] = {by,t,ttl}`; `claimFree/claimTask/clearClaims`; wire into authored GOAP target picking — node, aid, door, scav, rogue), then P2.3 → … → P2.10 roster merge. Gate per checkpoint: typecheck + build + ai-regression + simtest + test:det + a new regression test for the feature. P2.1 keys are J SWAP+ / K STOW / Z PRONE / L WALK / I TACKLE / O SLAM-DOOR (free-letter pool z,j,k,l,i,o,u — u still free).
 
 ## Decisions already made (with why)
 

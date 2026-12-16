@@ -64,7 +64,15 @@ export type AIState =
 export type HesitationRung = "PANIC" | "WARY" | "HESITATE" | "COMPLY";
 export type DutyWatch = "alpha" | "beta" | "gamma";
 export type DutyPhase = "watch" | "mess" | "rest";
-export type WorkKind = "restrain" | "repair" | "barricade" | "surgery" | "harvest" | "sabotage";
+export type WorkKind =
+  | "restrain"
+  | "repair"
+  | "barricade"
+  | "surgery"
+  | "harvest"
+  | "sabotage"
+  | "swap"
+  | "stow";
 export type Tone = "alert" | "plea" | "confused" | "order" | "status" | "threat" | "system";
 
 export type SfxKind =
@@ -84,7 +92,10 @@ export type SfxKind =
   | "repair"
   | "radio"
   | "step"
-  | "heartbeat";
+  | "heartbeat"
+  | "slam"
+  | "tackle"
+  | "door";
 
 export interface SfxEvent {
   kind: SfxKind;
@@ -244,6 +255,15 @@ export interface Entity {
   spottedPlayer: number;
   bleedDropT: number;
   stepNoiseT: number;
+  prone: boolean;
+  walkMode: boolean;
+  stunT: number;
+  downT: number;
+  tackleT: number;
+  tackleCd: number;
+  tackleTargetId: string | null;
+  thruDoorId: string | null;
+  thruDoorT: number;
   passCreditCd: number;  retreatCd: number;
   struggleWindowT: number;
   lastStrugglePressT: number;
@@ -311,6 +331,14 @@ export interface Door {
   y: number;
   label: string;
   orientation: "h" | "v";
+  /** Runtime hatch state (DS door machine). Cloned per-game into `Game.doors`. */
+  open: boolean;
+  /** Aperture animation 0..1 — passage is possible once past 0.58 (DS `doorPassable`). */
+  openT: number;
+  /** Auto-close countdown after an actor passes through; 0 = manual control only. */
+  closeT: number;
+  /** Hatch HP (DS DOOR_HP 140). At 0 the hatch is breached and stays passable. */
+  hp: number;
 }
 
 export interface Barricade {
@@ -511,6 +539,7 @@ export interface Game {
   playerId: string;
   map: ShipMap;
   barricades: Record<string, Barricade>;
+  doors: Door[];
   log: LogEntry[];
   logSeq: number;
   barks: SpeechBark[];
@@ -532,6 +561,8 @@ export interface Game {
     downed: number;
     barricadesBuilt: number;
     barricadesBreached: number;
+    slams: number;
+    tackles: number;
     implantsInstalled: number;
   };
   input: {
