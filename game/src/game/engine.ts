@@ -288,6 +288,7 @@ export function createGame(opts: GameOptions): Game {
     map: SHIP_MAP,
     barricades: {},
     doors: DOORS.map((d) => ({ ...d })),
+    claims: {},
     log: [],
     logSeq: 1,
     barks: [],

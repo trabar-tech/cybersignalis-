@@ -346,6 +346,13 @@ export interface Barricade {
   max: number;
 }
 
+/** DS-B task reservation (claims blackboard): namespaced job key -> holder + TTL. */
+export interface Claim {
+  by: string;
+  t: number;
+  ttl: number;
+}
+
 export interface Room {
   id: RoomId;
   code: string;
@@ -540,6 +547,7 @@ export interface Game {
   map: ShipMap;
   barricades: Record<string, Barricade>;
   doors: Door[];
+  claims: Record<string, Claim>;
   log: LogEntry[];
   logSeq: number;
   barks: SpeechBark[];

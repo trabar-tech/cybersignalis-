@@ -758,10 +758,34 @@ export function killEntity(g: Game, e: Entity, cause = "DECEASED") {
   e.workT = 0;
   e.workKind = null;
   e.workTarget = null;
+  clearClaims(g, e);
   g.stats.kills++;
   g.deaths++;
   if (!e.ejected) addDecal(g, "blood_pool", e.pos, e.name, g.rng.next() * Math.PI);
   say(g, "SHIP", `[CASUALTY: ${e.name} — ${cause}]`, "alert", "SHIP");
+}
+
+// ─── task claims blackboard (DS-B 4822–4825) ─────────────────────────────────
+/**
+ * A task key (`node:*`, `aid:*`, `door:*`, `scav:*`, `rogue:*`) is free when
+ * unclaimed, self-held, or the holder's TTL has lapsed. Namespaced facts only —
+ * never entity refs — so the map stays JSON-safe for saves.
+ */
+export function claimFree(g: Game, e: Entity, key: string): boolean {
+  const c = g.claims[key];
+  return !c || c.by === e.id || g.time - c.t > (c.ttl || 30);
+}
+
+/** Try to reserve a task. False means another live plan already holds it. */
+export function claimTask(g: Game, e: Entity, key: string, ttl = 30): boolean {
+  if (!claimFree(g, e, key)) return false;
+  g.claims[key] = { by: e.id, t: g.time, ttl };
+  return true;
+}
+
+/** Drop every claim this entity holds (replan, death, ejection). */
+export function clearClaims(g: Game, e: Entity): void {
+  for (const k of Object.keys(g.claims)) if (g.claims[k].by === e.id) delete g.claims[k];
 }
 
 export function registerHostile(g: Game, source: Entity, weight: number) {

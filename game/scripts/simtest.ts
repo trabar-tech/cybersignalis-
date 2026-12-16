@@ -1142,3 +1142,127 @@ import { followGoal, updateDoors } from "../src/game/sim";
   console.log("DOOR MACHINE TEST: PASS");
 }
 console.log("P2.1 STANCE & WEAPON VERBS SUITES PASSED.");
+
+// ─── P2.2 task claims blackboard (DS-B 4822–4825, selftest 8559–8574) ────────
+import { claimFree, claimTask, clearClaims } from "../src/game/sim";
+
+{
+  // Blackboard primitives: self-free, refusal, TTL expiry, explicit release
+  const g = createGame({ ...baseOpts("engineer"), npcCount: 1 });
+  const a = getPlayer(g)!;
+  const b = getThreat(g)!;
+  assert(claimFree(g, a, "node:scrubber"), "Unclaimed key must be free");
+  assert(claimTask(g, a, "node:scrubber", 30), "First claim must register");
+  assert(!claimTask(g, b, "node:scrubber", 30), "Second claimer must be refused");
+  assert(claimFree(g, a, "node:scrubber"), "Holder sees own claim as free");
+  assert(!claimFree(g, b, "node:scrubber"), "Rival sees the key as taken");
+  g.time += 31;
+  assert(claimFree(g, b, "node:scrubber"), "Expired TTL must free the key");
+  assert(claimTask(g, a, "node:scrubber", 30), "Re-claim after expiry must register");
+  clearClaims(g, a);
+  assert(claimFree(g, b, "node:scrubber"), "clearClaims must release held keys");
+  console.log("CLAIMS BLACKBOARD PRIMITIVES: PASS");
+}
+
+{
+  // Cooperative containment: exactly one handler claims the Rogue (DS 8559–8574)
+  const g = createGame({ ...baseOpts("security"), npcCount: 2 });
+  const p = getPlayer(g)!;
+  const t = getThreat(g)!;
+  p.pos = { x: 24.5, y: 4.5 }; // player out of the picture
+  t.pos = { x: 14.5, y: 10.5 }; // open cargo row, prop-free sightline
+  t.downed = true;
+  t.restrained = true;
+  t.hp = 60;
+  t.draggedBy = null;
+  const crew = g.entities.filter((e) => e.faction === "crew" && e.id !== p.id);
+  assert(crew.length >= 2, "Containment test needs at least two crew");
+  crew.forEach((c, i) => {
+    c.pos = { x: 11.0 + i * 1.2, y: 10.5 };
+    c.traits = [];
+    c.inventory.ties = 2;
+    c.inventory.scrap = 0;
+    c.inventory.bandages = 0;
+  });
+  let sawHandler = false;
+  let maxHandlers = 0;
+  for (let i = 0; i < 30; i++) {
+    stepGame(g, 1 / 30);
+    const hs = crew.filter((c) => c.state === "eject" || c.state === "restrain");
+    maxHandlers = Math.max(maxHandlers, hs.length);
+    if (hs.length > 0) sawHandler = true;
+  }
+  assert(sawHandler, "Someone must take the disabled Rogue");
+  assert(maxHandlers <= 1, "Second crew must not double-claim the Rogue");
+  const claim = g.claims[`rogue:${t.id}`];
+  assert(claim && crew.some((c) => c.id === claim.by), "Rogue claim must be registered by a handler");
+  console.log("CLAIMS COOPERATIVE CONTAINMENT: PASS");
+}
+
+{
+  // Node repair: two engineers, one scrubber — only the claim holder takes the job
+  const g = createGame({ ...baseOpts("engineer"), npcCount: 2 });
+  const p = getPlayer(g)!;
+  const t = getThreat(g)!;
+  t.pos = { x: 24.5, y: 4.5 };
+  p.pos = { x: 2.5, y: 17.5 };
+  const crew = g.entities.filter((e) => e.faction === "crew" && e.id !== p.id);
+  crew.forEach((c, i) => {
+    c.role = "engineer";
+    c.traits = [];
+    c.pos = { x: 3.2 + i * 1.3, y: 15.5 };
+  });
+  g.ship.scrubber.hp = 50;
+  let sawWorker = false;
+  let sawClaim = false;
+  let maxWorkers = 0;
+  for (let i = 0; i < 30; i++) {
+    stepGame(g, 1 / 30);
+    const ws = crew.filter((c) => c.goalId === "scrubber");
+    maxWorkers = Math.max(maxWorkers, ws.length);
+    if (ws.length > 0) sawWorker = true;
+    if (g.claims["node:scrubber"]) sawClaim = true;
+  }
+  assert(sawWorker, "An engineer must take the scrubber job");
+  assert(maxWorkers <= 1, "Second engineer must not double-claim the repair node");
+  assert(sawClaim, "node:scrubber claim must be visible on the blackboard");
+  console.log("CLAIMS NODE REPAIR EXCLUSIVITY: PASS");
+}
+
+{
+  // Casualty pickup: two helpers, one downed crewmate — one rescuer per victim
+  const g = createGame({ ...baseOpts("engineer"), npcCount: 3 });
+  const p = getPlayer(g)!;
+  const t = getThreat(g)!;
+  t.pos = { x: 24.5, y: 4.5 };
+  p.pos = { x: 1.8, y: 17.5 };
+  const crew = g.entities.filter((e) => e.faction === "crew" && e.id !== p.id);
+  const victim = crew[0];
+  const helpers = crew.slice(1);
+  victim.pos = { x: 6.2, y: 17.5 };
+  victim.hp = 40;
+  victim.bleed = 25;
+  victim.downed = true;
+  victim.state = "downed";
+  helpers.forEach((h, i) => {
+    h.pos = { x: 3.4 + i * 1.3, y: 17.5 };
+    h.traits = [];
+    h.inventory.bandages = 2;
+    h.inventory.scrap = 0;
+  });
+  let sawHelper = false;
+  let maxHelpers = 0;
+  for (let i = 0; i < 30; i++) {
+    stepGame(g, 1 / 30);
+    const hs = helpers.filter(
+      (h) => h.goalId === victim.id || h.state === "aid" || h.state === "rescue"
+    );
+    maxHelpers = Math.max(maxHelpers, hs.length);
+    if (hs.length > 0) sawHelper = true;
+    if (hs.length > 1) break;
+  }
+  assert(sawHelper, "A helper must move to the downed crewmate");
+  assert(maxHelpers <= 1, "Second helper must not double-claim the casualty");
+  console.log("CLAIMS CASUALTY EXCLUSIVITY: PASS");
+}
+console.log("P2.2 TASK CLAIMS BLACKBOARD SUITES PASSED.");

@@ -31,7 +31,7 @@ tags: [plan, unification, phases, checkpoints]
 Order by dependency & risk (see [[Deltas]] for source lines; resolve Q2/Q4 first):
 
 - [x] P2.1 **Stance & weapon verbs** (2026-12-16, `game/`): `doToggleProne` (Z), `doToggleWalk` (L), `doTackle` (I, `updateTackles` lunge machine), `doQuickSwap` (J), `doStowWeapon` (K), `doSlamDoor`/`doToggleDoor`/`doDoorAction` (O), flee door-slam (`thruDoor` in `sim.ts` `followGoal` + `updateEntity`). Types: `Entity.prone/walkMode/stunT/downT/tackleT/thruDoorId`, `Door.open/openT/closeT/hp` + `Game.doors`; door machine (`updateDoors`, auto-open in `followGoal`); stealth modifiers in `canSeePoint`; player footsteps (DS loudN/radN); `models.ts` prone pose wired; 6 parity tests in `simtest.ts`.
-- [ ] P2.2 **Claims blackboard**: `g.claims[key] = {by,t,ttl}`; `claimFree/claimTask/clearClaims`; wire into `authored GOAP` target picking (node, aid, door, scav, rogue).
+- [x] P2.2 **Claims blackboard** (2026-12-16, `game/`): `Game.claims: Record<string, Claim>`; `claimFree/claimTask/clearClaims` in `sim.ts` (build-b 4822–4825, TTL + JSON-safe); release on death/ejection (`killEntity`) + replan (`decideCrew`); wired into picks: `node:*` repairs, `aid:*` rescue/casualty, `door:*` barricade, `scav:*` corpse salvage, `rogue:*` containment (one handler). 4 parity tests in `simtest.ts` (DS-B selftest 8559–8574).
 - [ ] P2.3 **NPC scavenging** goal (`loot_container` channel; protected categories: key, cyber, suit).
 - [ ] P2.4 **Bonds & grief**: port build-b model (`friendId`, `affinity`, `griefFloor`, `triggerGrief`, partner-aware flee, vengeful bias) into `social.ts`; keep HV `mourning`.
 - [ ] P2.5 **Item hand-off**: `chooseGift`/`giveItem` action + receiver auto-use + radio ack.

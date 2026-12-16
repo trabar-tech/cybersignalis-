@@ -15,9 +15,9 @@ tags: [tests, gates, verification, hollow-vessel]
 |---|---|---|---|
 | 1 | Types | `npm run typecheck` (`tsc --noEmit`) | ✅ exit 0 |
 | 2 | AI regression | `npm run test:ai` | ✅ exit 0 — 24 `: PASS` + `AI & SYSTEMS REGRESSIONS: ALL PASS` |
-| 3 | Sim suites | `npm run test:sim` | ✅ exit 0 — **47 `: PASS`**, 7 suite banners, ends `P2.1 STANCE & WEAPON VERBS SUITES PASSED` |
+| 3 | Sim suites | `npm run test:sim` | ✅ exit 0 — **51 `: PASS`**, 8 suite banners, ends `P2.2 TASK CLAIMS BLACKBOARD SUITES PASSED` |
 | 4 | Determinism & snapshot | `npm run test:det` (`tsx scripts/determinism.test.ts`) | ✅ exit 0 — 8/8 PASS (`DETERMINISM & SNAPSHOT SUITES PASSED`) |
-| 5 | Build | `npm run build` | ✅ `dist/index.html` **901.75 kB** (gzip 440.95 kB), built in 1.72 s |
+| 5 | Build | `npm run build` | ✅ `dist/index.html` **902.43 kB** (gzip 441.21 kB), built in 1.61 s |
 | 6 | Single-file syntax | `node --check` ×4 | ✅ OK (dead-shift A/B, 3d-family hull-09/vesper) |
 
 ## Phase 0 — what was fixed
@@ -61,3 +61,8 @@ m2.9 `ai-regression.ts` had 2 tests m3.0 doesn't list: `CREW REST & BUNK RESERVA
 - Verbs: `doQuickSwap`/`doStowWeapon`/`doToggleProne`/`doToggleWalk`/`doTackle`/`doSlamDoor`/`doToggleDoor`/`doDoorAction` (keys J/K/Z/L/I/O). `stunT`/`downT` gate both AI and player; `speedOf` prone ×0.28 / walk ×0.64 / stun ×0.45.
 - Stealth in `canSeePoint` (observer prone ×0.82; target prone ×0.5/×0.58); player footsteps audible at DS intensity floor 0.42; NPC "BOOTS" kept ambience-only (no AI drift).
 - **simtest (47 PASS)** new P2.1 parity cases (DS selftests 8426–8458): PRONE STEALTH · TACKLE · DOOR SLAM · QUICK SWAP & STOW · STANCE SPEED · DOOR MACHINE. Zero drift on the 41 legacy asserts and all 24 ai-regression asserts.
+
+## Phase 2.2 — claims blackboard (2026-12-16)
+
+- `Game.claims` + `claimFree/claimTask/clearClaims` (sim.ts, build-b 4822–4825): TTL'd task reservations under `node:*` / `aid:*` / `door:*` / `scav:*` / `rogue:*`; released on death/ejection (`killEntity`) and on every `decideCrew` re-plan (DS-B 5083), re-registered at each adoption.
+- **simtest (51 PASS)** new cases (DS-B selftest 8559–8574 parity): CLAIMS BLACKBOARD PRIMITIVES · CLAIMS COOPERATIVE CONTAINMENT · CLAIMS NODE REPAIR EXCLUSIVITY · CLAIMS CASUALTY EXCLUSIVITY. Zero drift on the 47 prior simtest asserts and all 24 ai-regression asserts (stress run t=28.8s).

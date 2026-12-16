@@ -22,6 +22,8 @@ import {
   focusTime,
   followGoal,
   getThreat,
+  claimTask,
+  clearClaims,
   hesitationRung,  moveEntity,
   nearestBed,
   nearestDoor,
@@ -350,6 +352,10 @@ export function decideCrew(g: Game, e: Entity) {
     return;
   }
 
+  // DS-B replan rule: stale task claims drop on every re-plan; each adoption
+  // below re-registers the live one so two crew never take the same job.
+  clearClaims(g, e);
+
   // Threat-in-sight: 4-rung contextual perception ladder
   if (sees && d < fleeRange && threat && !knowsThreatDown) {
     if (rung === "COMPLY") {
@@ -425,20 +431,27 @@ export function decideCrew(g: Game, e: Entity) {
     e.goal = roomAnchor(safestRoom(g, threat.pos));
     e.goalId = "safe";
     const door = nearestDoor(g, e, 1.75);
-    if (door && !g.barricades[barricadeKey(door.x, door.y)] && e.inventory.scrap > 0) {
+    if (
+      door &&
+      !g.barricades[barricadeKey(door.x, door.y)] &&
+      e.inventory.scrap > 0 &&
+      claimTask(g, e, `door:${door.id}`, 30)
+    ) {
       e.state = "barricade";
     }
     return;
   }
 
   // Paranoid crew seal hatches on fresh memory ghosts
+  const paraDoor = !sees ? nearestDoor(g, e, 1.7) : undefined;
   if (
     !sees &&
     e.traits.includes("paranoid") &&
     memThreat &&
     memThreat.confidence > 0.5 &&
     e.inventory.scrap > 0 &&
-    nearestDoor(g, e, 1.7)
+    paraDoor &&
+    claimTask(g, e, `door:${paraDoor.id}`, 30)
   ) {
     e.state = "barricade";
     return;
@@ -450,7 +463,10 @@ export function decideCrew(g: Game, e: Entity) {
     const knownRestrained = sees ? threat.restrained : memThreat?.action === "restrain";
     if (knownDownPos && knownRestrained) {
       const alreadyInLock = isInAirlock(knownDownPos);
-      if (!threat.draggedBy || threat.draggedBy === e.id || alreadyInLock) {
+      if (
+        (!threat.draggedBy || threat.draggedBy === e.id || alreadyInLock) &&
+        claimTask(g, e, `rogue:${threat.id}`, 90)
+      ) {
         e.state = "eject";
         e.goal = alreadyInLock
           ? { ...AIRLOCK_STAND_POS }
@@ -460,7 +476,7 @@ export function decideCrew(g: Game, e: Entity) {
         e.goalId = "airlock";
         return;
       }
-    } else if (knownDownPos && e.inventory.ties > 0) {
+    } else if (knownDownPos && e.inventory.ties > 0 && claimTask(g, e, `rogue:${threat.id}`, 90)) {
       e.state = "restrain";
       e.goal = { ...knownDownPos };
       e.goalId = threat.id;
@@ -491,13 +507,13 @@ export function decideCrew(g: Game, e: Entity) {
   }
   // The surgeon stabilises before transport; others can carry a casualty to bed.
   const rescue = rescueCandidate(g, e, threat);
-  if (rescue && e.role === "surgeon" && e.inventory.bandages > 0) {
+  if (rescue && e.role === "surgeon" && e.inventory.bandages > 0 && claimTask(g, e, `aid:${rescue.entity.id}`, 60)) {
     e.state = "aid";
     e.goal = { ...rescue.pos };
     e.goalId = rescue.entity.id;
     return;
   }
-  if (rescue) {
+  if (rescue && claimTask(g, e, `aid:${rescue.entity.id}`, 60)) {
     e.state = "rescue";
     e.goal = { ...rescue.pos };
     e.goalId = rescue.entity.id;
@@ -514,7 +530,12 @@ export function decideCrew(g: Game, e: Entity) {
       dist(e.pos, c.pos) < 8 &&
       canSee(g, e, c, true)
   );
-  if (downedCrew && e.inventory.bandages > 0 && !sees) {
+  if (
+    downedCrew &&
+    e.inventory.bandages > 0 &&
+    !sees &&
+    claimTask(g, e, `aid:${downedCrew.id}`, 60)
+  ) {
     e.state = "aid";
     e.goal = { ...downedCrew.pos };
     e.goalId = downedCrew.id;
@@ -523,21 +544,26 @@ export function decideCrew(g: Game, e: Entity) {
 
   // Ship-first maintenance duties
   const scrubberProp = PROPS.find((p) => p.id === "scrubber");
-  if ((e.role === "engineer" || g.ship.o2Level < 42) && g.ship.scrubber.hp < 85 && scrubberProp) {
+  if (
+    (e.role === "engineer" || g.ship.o2Level < 42) &&
+    g.ship.scrubber.hp < 85 &&
+    scrubberProp &&
+    claimTask(g, e, "node:scrubber", 60)
+  ) {
     e.state = "work";
     e.goal = { x: scrubberProp.x + 0.5, y: scrubberProp.y + 0.5 };
     e.goalId = "scrubber";
     return;
   }
   const relayMast = PROPS.find((p) => p.kind === "relay");
-  if (e.role === "engineer" && g.ship.comms.hp < 60 && relayMast) {
+  if (e.role === "engineer" && g.ship.comms.hp < 60 && relayMast && claimTask(g, e, "node:comms", 60)) {
     e.state = "work";
     e.goal = { x: relayMast.x + 0.5, y: relayMast.y + 0.5 };
     e.goalId = "comms";
     return;
   }
   const broken = g.ship.conduits.find((c) => c.hp < 92);
-  if (e.role === "engineer" && broken) {
+  if (e.role === "engineer" && broken && claimTask(g, e, `node:${broken.id}`, 60)) {
     e.state = "work";
     e.goal = { x: broken.x + 0.5, y: broken.y + 0.5 };
     e.goalId = broken.id;
@@ -545,7 +571,7 @@ export function decideCrew(g: Game, e: Entity) {
   }
   if (e.role === "engineer" && g.ship.reactor.hp < 88) {
     const rx = PROPS.find((p) => p.id === "reactor-1");
-    if (rx) {
+    if (rx && claimTask(g, e, "node:reactor", 60)) {
       e.state = "work";
       e.goal = { x: rx.x + 0.5, y: rx.y + 0.5 };
       e.goalId = "reactor";
@@ -607,7 +633,7 @@ export function decideCrew(g: Game, e: Entity) {
   const isSurgeon = e.role === "surgeon" || e.traits.includes("surgeon");
   if (isSurgeon && e.state !== "harvest" && e.state !== "morgue") {
     const corpse = salvageCorpse(g, e);
-    if (corpse && dist(e.pos, corpse.pos) < 14) {
+    if (corpse && dist(e.pos, corpse.pos) < 14 && claimTask(g, e, `scav:${corpse.id}`, 60)) {
       e.state = "harvest";
       e.goal = { ...corpse.pos };
       e.goalId = corpse.id;
@@ -731,7 +757,12 @@ export function actCrew(g: Game, e: Entity, dt: number) {
     }
     case "barricade": {
       const door = nearestDoor(g, e, 1.9);
-      if (!door || g.barricades[barricadeKey(door.x, door.y)] || e.inventory.scrap <= 0) {
+      if (
+        !door ||
+        g.barricades[barricadeKey(door.x, door.y)] ||
+        e.inventory.scrap <= 0 ||
+        !claimTask(g, e, `door:${door.id}`, 30)
+      ) {
         e.state = "flee";
         e.goal = null;
         e.workT = 0;
