@@ -1,6 +1,6 @@
 ---
 type: plan
-status: frozen-pending-approval
+status: executing (Phase 0–1 done)
 updated: 2026-12-15
 tags: [plan, unification, phases, checkpoints]
 ---
@@ -13,17 +13,17 @@ tags: [plan, unification, phases, checkpoints]
 
 ## Phase 0 — Hygiene & ground truth (≈1 checkpoint, no behaviour change)
 
-- [ ] P0.1 Fix `raw/…`? **No** — `raw/` is read-only. Instead: copy spine to a working location — proposed `src/` (git-tracked) built from `raw/hollow-vessel/m3.0/` **once** (file-for-file copy, plus `public/`). Record the copy in Log.
-- [ ] P0.2 Fix `scripts/simtest.ts` 4× `require()` → static imports (lines 620, 657, 899, 952); re-run; expect full pass.
-- [ ] P0.3 Add npm scripts: `"test:ai": "tsx scripts/ai-regression.ts"`, `"test:sim": "tsx scripts/simtest.ts"`, `"test": "npm run test:ai && npm run test:sim"`; add `tsx` as devDependency (pin).
-- [ ] P0.4 Vault lint: check every `brain/` note link resolves; every `raw/…:line` citation exists.
+- [x] P0.1 Fix `raw/…`? **No** — `raw/` is read-only. Instead: copy spine to a working location — actual `game/` (D7 — Vite project brings its own `src/`; repo-root working project) built from `raw/hollow-vessel/m3.0/` **once**, file-for-file.
+- [x] P0.2 Fix `scripts/simtest.ts` 4× `require()` → static imports (lines 620, 657, 899, 952); re-run; expect full pass.
+- [x] P0.3 Add npm scripts: `"test:ai": "tsx scripts/ai-regression.ts"`, `"test:sim": "tsx scripts/simtest.ts"`, `"test": "npm run test:ai && npm run test:sim"`; add `tsx` as devDependency (pin).
+- [x] P0.4 Vault lint: check every `brain/` note link resolves; every `raw/…:line` citation exists.
 - [ ] **Gate:** tsc + build + ai-regression + simtest all green → stop & report.
 
 ## Phase 1 — Determinism & persistence (infrastructure, tested against current game)
 
-- [ ] P1.1 `src/game/rng.ts`: seeded `mulberry32` + FNV `hashSeed` (port from DS build-a ~1113); add `seed: string` to `GameOptions`; replace the 42 `Math.random()` calls in `src/game/*.ts` with `g.rng()` (keep cosmetic-only uses clearly separated).
-- [ ] P1.2 `src/game/save.ts`: `snapshotRun(g)` → JSON-safe snapshot; `validSnapshot(s)`; `restoreWorld(g, s)`; `SAVE_KEY` = `"hollow_vessel_save_v1"` (separate from archive/relationships keys); wire to PauseMenu (Save & Quit / Continue).
-- [ ] P1.3 Tests: run-twice-same-seed → identical state after N ticks; snapshot → restore → identical state; add to `simtest.ts` / new `scripts/save.test.ts`.
+- [x] P1.1 `src/game/rng.ts`: seeded `mulberry32` + FNV `hashSeed` (port from DS build-a ~1113); add `seed: string` to `GameOptions`; replace the 42 `Math.random()` calls in `src/game/*.ts` with `g.rng()` (keep cosmetic-only uses clearly separated).
+- [x] P1.2 `src/game/save.ts`: `snapshotRun(g)` → JSON-safe snapshot; `validSnapshot(s)`; `restoreWorld(g, s)`; `SAVE_KEY` = `"hollow_vessel_save_v1"` (separate from archive/relationships keys); wire to PauseMenu (Save & Quit / Continue).
+- [x] P1.3 Tests: run-twice-same-seed → identical state after N ticks; snapshot → restore → identical state; add to `simtest.ts` / new `scripts/save.test.ts`.
 - [ ] **Gate:** all suites green incl. new determinism/save tests → stop & report.
 
 ## Phase 2 — Port Dead Shift systems into the typed spine (per feature, each its own checkpoint)
@@ -63,8 +63,8 @@ Order by dependency & risk (see [[Deltas]] for source lines; resolve Q2/Q4 first
 
 ## Review points (write-down, same as elsewhere)
 
-1. End of Phase 0 — tests green (incl. the simtest fix).
-2. End of Phase 1 — determinism + save proven by tests.
+1. ✅ End of Phase 0 — tests green (incl. the simtest fix). Done 2026-12-15.
+2. ✅ End of Phase 1 — determinism + save proven by tests. Done 2026-12-15 ([[Test_Gates]]).
 3. End of Phase 2 — parity matrix complete.
 4. Before Phase 3 — confirm Pale Horse stays default + Kestrel-9 as hull #2.
 

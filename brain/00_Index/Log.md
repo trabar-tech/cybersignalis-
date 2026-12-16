@@ -40,3 +40,21 @@ tags: [log, chronology]
 - tsc PASS · ai-regression ALL PASS · build 889.32 kB · simtest known crash @620 · node --check OK ×4. `tools/extract.sh` re-run skips existing `raw/` and prints checksums matching [[Archive_Manifest]].
 - Fixed counts in notes: 42 `Math.random()` in HV `src/game` (not 41); HV crew Contain branch is `ai.ts:447` (`state="eject"`, `goalId="airlock"`), not a goal named CONTAIN.
 - `brain/` made an Obsidian vault (`.obsidian/app.json`, short wikilinks).
+
+## [2026-12-15] phase 0 | working copy `game/` + simtest fixed + test scripts
+- User answered all Q1–Q8 with defaults ("defaults are fine, go!") → D8 in [[Decision_Log]].
+- `game/` = file-for-file copy of `raw/hollow-vessel/m3.0/` (D7: the working project lives at repo-root `game/`, not `src/`, because the Vite project brings its own `src/`). `diff -rq raw/hollow-vessel/m3.0 game` clean at copy time. `raw/` untouched.
+- `game/scripts/simtest.ts`: 4× `require()` → static imports (`startDrag` in engine import; `updateAdaptiveLearning` in ai import; `fireSidearm as m28Fire`, `startAirlockCycle as m28Cycle` in sim import). `require(` count → 0.
+- `game/`: `npm ci` ✅; `tsx` 4.23.16 pinned devDep; scripts `typecheck` (`tsc --noEmit`), `test:ai`, `test:sim`.
+- Gates: typecheck 0 · ai-regression 24 PASS + ALL PASS · simtest **exit 0, 41 `: PASS`, 6 suite banners, ends "M2.8 SYSTEM SUITES PASSED"** · build 889.32 kB.
+- `tools/verify.sh` rewritten to run in `game/`; later step 4 added for `scripts/determinism.test.ts`.
+
+## [2026-12-15] phase 1 | seeded RNG + snapshot save + determinism tests
+- New `game/src/game/rng.ts`: FNV-1a `hashSeed` + `mulberry32` (ported from DS build-a ~1113), `createRng(seed)` → `Rng` (`next/int/range/pick/chance/state/restoreState`), `DEFAULT_SEED = "PALE-HORSE-01"`. `state()` returns unsigned (`>>> 0`) so snapshots fingerprint stably across restore.
+- `types.ts`: `GameOptions.seed?: string`; `Game.rng: Rng`.
+- All 42 sim `Math.random()` in `src/game/*.ts` replaced with `g.rng` (ai.ts 10, engine.ts 14 + createGame 6, sim.ts 9+`safestRoom`, person.ts 2 via `inflictWound(..., rng)` / `rollPart(..., rng)`, social.ts `dutyStationRoom(g, e)`); `rand()` helper removed from engine/sim imports (kept in `catalog.ts` for the cosmetic examine jitter only). Cosmetic-only `Math.random` deliberately kept: audio.ts:100 (noise buffer), camera.ts:141 + render.ts:139–140 (screen-shake jitter), examine.ts:73 (optical-scan jitter, commented).
+- New `game/src/game/save.ts`: `SAVE_KEY="hollow_vessel_save_v1"`, `SAVE_VERSION=1`, `snapshotRun(g)` (JSON-cloned Game minus `map`/`rng`, plus `seed`/`rngState`/`savedAt`), `validSnapshot(s)`, `restoreWorld(g, s)` (rewinds `g.rng` to snapshot position), `saveRun/loadRunSnapshot/clearSavedRun/hasSavedRun/loadGameFromSnapshot(create)`.
+- UI wiring: TitleScreen **CONTINUE SHIFT** (shows player · time · seed) + DISCARD SAVED SHIFT; PauseMenu **SAVE & QUIT**; App `continueGame`; `setEnding()` calls `clearSavedRun()` (no resuming a finished run).
+- New `game/scripts/determinism.test.ts` + `npm run test:det`: 8 checks — same seed → identical state after 600 ticks; default seed reproducible + distinct seeds diverge; RNG primitives; snapshot→restore→identical + lockstep continuation; JSON-safety; `validSnapshot` rejects 10 malformed shapes; `localStorage` round-trip under `hollow_vessel_save_v1`; 1500-tick long-run determinism.
+- **`tools/verify.sh` end-to-end: exit 0** — typecheck PASS · ai-regression ALL PASS · simtest PASS (41 PASS, 6 banners) · test:det ALL 8 PASS + "DETERMINISM & SNAPSHOT SUITES PASSED" · build 892.53 kB (gzip 438.40) · node --check ×4 OK.
+- Stop at **review point 2** (end of Phase 1). Phase 2 not started.

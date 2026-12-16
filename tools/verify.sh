@@ -1,36 +1,46 @@
 #!/usr/bin/env bash
-# Gate runner for HOLLOW VESSEL (m3.0) + syntax check for the single-file builds.
+# Gate runner for the unified working project (game/) + syntax check for the single-file builds.
 # Results are recorded in brain/05_Roadmap/Test_Gates.md. Run from repo root.
-# NOTE: raw/ is immutable — the HV project is copied to a temp dir before npm ci.
+# raw/ stays immutable: we only read it; game/ holds node_modules (gitignored).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 status=0
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-cp -r "$ROOT/raw/hollow-vessel/m3.0/." "$WORK/"
-cd "$WORK"
+cd "$ROOT/game"
+[ -d node_modules ] || npm ci --silent
 
-echo "== 1. npm ci + tsc --noEmit (HOLLOW VESSEL m3.0, in $WORK) =="
-npm ci --silent || { echo "npm ci: FAIL"; exit 1; }
-npx tsc --noEmit && echo "tsc: PASS" || { echo "tsc: FAIL"; status=1; }
+echo "== 1. typecheck (tsc --noEmit) =="
+npm run --silent typecheck && echo "typecheck: PASS" || { echo "typecheck: FAIL"; status=1; }
 
 echo
 echo "== 2. ai-regression (expects ALL PASS, exit 0) =="
-npx --yes tsx scripts/ai-regression.ts | tail -3 || { echo "ai-regression: FAIL"; status=1; }
+npm run --silent test:ai | tail -3 || { echo "ai-regression: FAIL"; status=1; }
 
 echo
-echo "== 3. simtest (known: passes 23 checks + 3 banners then aborts on require() at scripts/simtest.ts:620) =="
-npx --yes tsx scripts/simtest.ts 2>&1 | tail -4 || echo "simtest: non-zero exit (known defect, see brain/04_Decisions/Open_Questions.md Q1)"
+echo "== 3. simtest (expects exit 0, all suites) =="
+npm run --silent test:sim > /tmp/hv-simtest.log 2>&1
+if [ $? -eq 0 ] && grep -q "M2.8 SYSTEM SUITES PASSED" /tmp/hv-simtest.log; then
+  echo "simtest: PASS ($(grep -c ': PASS' /tmp/hv-simtest.log) PASS lines, $(grep -c 'SUITES PASSED' /tmp/hv-simtest.log) suite banners)"
+else
+  echo "simtest: FAIL (tail below)"; tail -15 /tmp/hv-simtest.log; status=1
+fi
 
 echo
-echo "== 4. vite build (single-file dist/index.html) =="
-npm run build | tail -2 || { echo "build: FAIL"; status=1; }
+echo "== 4. deterministic-RNG & snapshot gates (scripts/determinism.test.ts) =="
+if [ -f scripts/determinism.test.ts ]; then
+  npm run --silent test:det || { echo "determinism/save tests: FAIL"; status=1; }
+else
+  echo "(not added yet)"
+fi
+
+echo
+echo "== 5. vite build (single-file dist/index.html) =="
+npm run --silent build | tail -2 || { echo "build: FAIL"; status=1; }
 
 cd "$ROOT"
 echo
-echo "== 5. node --check on the single-file games' inline scripts =="
+echo "== 6. node --check on the single-file games' inline scripts (raw/, read-only) =="
 python3 - <<'EOF' || status=1
 import re, subprocess, tempfile, os, sys
 targets = {
